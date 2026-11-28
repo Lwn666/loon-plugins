@@ -1,21 +1,27 @@
-/*
- * 暗夜东京 - Cookie 抓取脚本（手动版）
- * 1. 从抓包中复制任意 api 请求的 cookie 头完整值
- * 2. 修改下方 MANUAL_COOKIE 常量
- * 3. 在 Loon 中运行一次本脚本，Cookie 即写入持久化存储
+/**
+ * Satomi Cookie 自动捕获
+ * 通过 MITM 匹配站点请求，直接从 $request 提取 Cookie 和域名写入持久化存储
  */
-
-var MANUAL_COOKIE = "SESSION=请替换为抓包中的真实SESSION值";
-
-var COOKIE_KEY = "satomi_cookie";
-var TIME_KEY = "satomi_capture_time";
-
-var raw = MANUAL_COOKIE;
-if (raw.indexOf("请替换") >= 0 || raw.length < 10) {
-  $done({ title: "❌ 请先修改脚本", content: "把 MANUAL_COOKIE 改为抓包中的真实 cookie 值（含 SESSION=...）" });
-} else {
-  if (raw.indexOf("cookie:") === 0) raw = raw.replace(/^cookie:\s*/i, "");
-  $persistentStore.write(raw, COOKIE_KEY);
-  $persistentStore.write(String(Date.now()), TIME_KEY);
-  $done({ title: "✅ Cookie 已保存", content: "现在可以运行签到插件了" });
+function POS(n) {
+  var a = $argument;
+  if (a === undefined || a === null) return "";
+  if (Array.isArray(a)) return a[n-1] === undefined ? "" : String(a[n-1]);
+  if (typeof a === "object") { var k=Object.keys(a); return k.length>=n ? String(a[k[n-1]]) : ""; }
+  var p=String(a).split("|"); return p[n-1]===undefined?"":p[n-1];
 }
+var DEBUG = String(POS(1)).toLowerCase()==="true";
+function log(s){ if(DEBUG) console.log("[capture] "+s); }
+var req = $request;
+if (!req || !req.headers) { log("no request"); $done({}); }
+var url = req.url || "";
+var host = "";
+var m = url.match(/^https?:\/\/([^\/]+)/);
+if (m) host = m[1];
+var headers = req.headers || {};
+var cookie = "";
+Object.keys(headers).forEach(function(k){
+  if (k.toLowerCase() === "cookie") cookie = headers[k] || "";
+});
+if (host) { $persistentStore.write(host, "satomi_host"); log("host saved: " + host); }
+if (cookie) { $persistentStore.write(cookie, "satomi_cookie"); log("cookie saved: " + cookie.substring(0,20)); }
+$done({});
