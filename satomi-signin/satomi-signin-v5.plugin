@@ -1,0 +1,25 @@
+#!name=暗夜东京签到V5
+#!desc=每日自动签到并推送结果 打开站点自动捕获Cookie
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/satomi-signin/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/satomi.png
+#!category=Sign
+#!system=iOS,iPadOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=签到,观看,工具
+#!type=normal
+
+[Argument]
+CRONEXP=input,"0 8 * * *",tag=执行时间,desc=默认每天08:00执行 可自行更改
+CAPTURE_ENABLE=switch,true,tag=凭证自动捕获,desc=打开站点时自动更新Cookie
+AUTO_LOTTERY=switch,false,tag=自动抽奖,desc=签到后自动抽奖 需50探花币
+DEBUG=switch,false,tag=调试模式,desc=输出详细日志
+
+[Script]
+request if ${url} ~= /^https:\/\/[A-Za-z0-9._-]*satomi.cc[A-Za-z0-9._-]*/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-capture-v5.js", {${DEBUG}}) with tag="Satomi凭证捕获", timeout=20, requires_body=true, enable=${CAPTURE_ENABLE}
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin-v5.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi自动签到", timeout=60, enable=true, debug=${DEBUG}
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin-v5.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi立即签到", img_url="checkmark.seal", timeout=60, enable=true
+
+[MITM]
+hostname = %APPEND% satomi.cc
