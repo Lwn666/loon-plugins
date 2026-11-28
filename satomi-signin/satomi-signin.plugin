@@ -1,0 +1,24 @@
+#!name=暗夜东京自动签到
+#!desc=每日自动签到+可选抽奖，基于 satomi.cc 抓包适配，支持Cookie自动捕获
+#!author=爸爸的小女仆
+#!homepage=https://github.com/Lwn666/loon-plugins
+#!icon=📺
+#!category=Sign
+# 使用说明：
+# 1. 安装后 MITM 开启 satomi.cc，打开站点任意页面触发 Cookie 自动捕获。
+# 2. 等通知提示「凭证已更新」后即可；也可手动运行 satomi-signin.js 测试。
+# 3. 默认每天 08:00 执行签到。Cookie 失效时重新访问站点刷新即可。
+
+[Argument]
+CAPTURE_ENABLE=switch,true,tag=凭证自动捕获,desc=打开站点时自动更新凭证
+CRONEXP=input,"0 8 * * *",tag=签到时间,desc=默认每天08点执行 可自行更改
+AUTO_LOTTERY=switch,false,tag=签到后抽奖,desc=开启需大于50探花币且有奖品库存
+DEBUG=switch,false,tag=调试模式,desc=开启后输出详细日志
+MANUAL_COOKIE=input,"",tag=手动Cookie,desc=自动捕获失败时可粘贴SESSION值
+
+[Script]
+http-request if ${url} ~= /^https:\/\/satomi\.cc\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-capture.js", {${DEBUG}, ${CAPTURE_ENABLE}, ${MANUAL_COOKIE}}) with tag="暗夜东京-Cookie捕获" timeout=10 enable=${CAPTURE_ENABLE}
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin.js", {${DEBUG}, ${AUTO_LOTTERY}, ${MANUAL_COOKIE}}) with tag="暗夜东京-每日签到" timeout=30 enable=true
+
+[MITM]
+hostname = satomi.cc
