@@ -1,27 +1,83 @@
 /**
- * Satomi Cookie 自动捕获
- * 通过 MITM 匹配站点请求，直接从 $request 提取 Cookie 和域名写入持久化存储
+ * Satomi 签到 — 凭证自动捕获（http-request）
+ * 打开站点任意页面即触发，自动保存 Cookie + 域名到持久化存储，供签到脚本读取。
  */
-function POS(n) {
-  var a = $argument;
-  if (a === undefined || a === null) return "";
-  if (Array.isArray(a)) return a[n-1] === undefined ? "" : String(a[n-1]);
-  if (typeof a === "object") { var k=Object.keys(a); return k.length>=n ? String(a[k[n-1]]) : ""; }
-  var p=String(a).split("|"); return p[n-1]===undefined?"":p[n-1];
+var KEY_COOKIE = "satomi_cookie";
+var KEY_HOST = "satomi_host";
+var KEY_TIME = "satomi_capture_time";
+var TAG = "[Satomi捕获]";
+
+function log(m) { console.log(TAG + " " + m); }
+function readStore(k) { try { var v=$persistentStore.read(k); return v?String(v):""; } catch(e){ return ""; } }
+function writeStore(k,v) { try { $persistentStore.write(String(v),k); return true; } catch(e){ return false; } }
+
+/* 大小写不敏感取请求头 */
+function hget(headers, name) {
+  if (!headers) return "";
+  var want = String(name).toLowerCase();
+  for (var k in headers) {
+    if (String(k).toLowerCase() === want) {
+      var v = headers[k];
+      if (Array.isArray(v)) v = v[0];
+      return v == null ? "" : String(v);
+    }
+  }
+  return "";
 }
-var DEBUG = String(POS(1)).toLowerCase()==="true";
-function log(s){ if(DEBUG) console.log("[capture] "+s); }
-var req = $request;
-if (!req || !req.headers) { log("no request"); $done({}); }
-var url = req.url || "";
-var host = "";
-var m = url.match(/^https?:\/\/([^\/]+)/);
-if (m) host = m[1];
-var headers = req.headers || {};
-var cookie = "";
-Object.keys(headers).forEach(function(k){
-  if (k.toLowerCase() === "cookie") cookie = headers[k] || "";
-});
-if (host) { $persistentStore.write(host, "satomi_host"); log("host saved: " + host); }
-if (cookie) { $persistentStore.write(cookie, "satomi_cookie"); log("cookie saved: " + cookie.substring(0,20)); }
-$done({});
+/* 从 URL 取 host */
+function hostOf(url) {
+  var m = String(url || "").match(/^https?:\/\/([^\/:]+)/i);
+  return m ? m[1] : "";
+}
+/* 从 $argument 取 debug / notice 开关 */
+function getEnv(name) {
+  try {
+    if (typeof $argument !== "undefined" && $argument !== null && $argument !== "") {
+      var arg = $argument;
+      if (typeof arg === "string") { try { arg = JSON.parse(arg); } catch(e){} }
+      if (arg && typeof arg === "object") {
+        if (Array.isArray(arg)) {
+          var idxMap = { debug: 3, notice: 4 };
+          if (idxMap[name] !== undefined && arg[idxMap[name]] !== undefined) return String(arg[idxMap[name]]);
+        } else {
+          if (arg[name] !== undefined) return String(arg[name]);
+          for (var k in arg) if (String(k).toLowerCase() === String(name).toLowerCase()) return String(arg[k]);
+        }
+      }
+    }
+  } catch(e){}
+  return "";
+}
+
+function main() {
+  var url = ($request && $request.url) || "";
+  var host = hostOf(url);
+  if (!host) { $done({}); return; }
+
+  var h = ($request && $request.headers) || {};
+  var cookie = hget(h, "cookie");
+  if (!cookie) { log("该请求无 Cookie，跳过: " + url.split("?")[0]); $done({}); return; }
+
+  var oldCookie = readStore(KEY_COOKIE);
+  var oldHost = readStore(KEY_HOST);
+  if (oldCookie === cookie && oldHost === host) { $done({}); return; }
+
+  writeStore(KEY_COOKIE, cookie);
+  writeStore(KEY_HOST, host);
+  writeStore(KEY_TIME, String(Date.now()));
+  log("✅ 凭证已更新: host=" + host + " cookie长度=" + cookie.length);
+
+  var notice = getEnv("notice");
+  var noticeOn = notice === "" ? true : !(notice === "false" || notice === "0" || notice.toLowerCase() === "false");
+  if (noticeOn) {
+    try { $notification.post("Satomi 签到", "凭证已自动更新 ✓", host + "\n打开站点即可随时刷新 Cookie"); }
+    catch (e) { log("通知失败: " + e); }
+  }
+  $done({});
+}
+
+try { main(); } catch (e) {
+  console.log(TAG + " 异常: " + e);
+  console.log(TAG + " 堆栈: " + (e.stack || "无"));
+  $done({});
+}
