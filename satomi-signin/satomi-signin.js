@@ -19,7 +19,10 @@ var DEBUG = String(POS(3)).toLowerCase() === "true";
 var AUTO_LOTTERY = String(POS(2)).toLowerCase() === "true";
 var TITLE = "暗夜东京签到";
 function log(s) { if (DEBUG) console.log("[satomi] " + s); }
-function notify(t, b) { $notify(t, b); }
+function notify(t, b) {
+  try { $notification.post(t, "", b); }
+  catch (e) { console.log("[satomi] 通知失败: " + e); }
+}
 
 var K_COOKIE = "satomi_cookie";
 var K_LAST = "satomi_signin_last";
