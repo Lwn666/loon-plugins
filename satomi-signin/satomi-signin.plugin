@@ -17,9 +17,9 @@ AUTO_LOTTERY=switch,false,tag=自动抽奖,desc=签到后自动抽奖 需50探�
 DEBUG=switch,false,tag=调试模式,desc=输出详细日志
 
 [Script]
-request if ${url} ~= /^https:\/\/[A-Za-z0-9._-]*satomi.cc[A-Za-z0-9._-]*/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-capture.js", {${DEBUG}}) with tag="Satomi凭证捕获", timeout=20, requires_body=true, enable=${CAPTURE_ENABLE}
-cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi自动签到", timeout=60, enable=true, debug=${DEBUG}
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi立即签到", img_url="checkmark.seal", timeout=60, enable=true
+request if ${url} ~= /^https:\/\/[A-Za-z0-9._-]*satomi.cc[A-Za-z0-9._-]*/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-capture-v2.js", {${DEBUG}}) with tag="Satomi凭证捕获", timeout=20, requires_body=true, enable=${CAPTURE_ENABLE}
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin-v2.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi自动签到", timeout=60, enable=true, debug=${DEBUG}
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/satomi-signin/satomi-signin-v2.js", {${CRONEXP}, ${AUTO_LOTTERY}, ${DEBUG}}) with tag="Satomi立即签到", img_url="checkmark.seal", timeout=60, enable=true
 
 [MITM]
 hostname = %APPEND% satomi.cc
