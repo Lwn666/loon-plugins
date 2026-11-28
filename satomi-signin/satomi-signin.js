@@ -63,7 +63,7 @@ var AUTO_LOTTERY = String(gv("auto_lottery", "false")).toLowerCase() === "true";
 var DEBUG = String(gv("debug", "false")).toLowerCase() === "true";
 
 function log(s) {
-  if (DEBUG) console.log("[satomi] " + s);
+  console.log(s);
 }
 
 function notify(title, subtitle, body) {
@@ -72,8 +72,6 @@ function notify(title, subtitle, body) {
       $notification.post(title, subtitle, body);
     } else if (typeof $notify !== "undefined") {
       $notify(title, subtitle, body);
-    } else {
-      console.log(title + " | " + subtitle + " | " + body);
     }
   } catch (e) {
     console.log("[satomi] 通知失败: " + e);
@@ -114,7 +112,6 @@ function apiRequest(host, path, method, cookie, ua, data, cb) {
 
   $httpClient[method.toLowerCase()](opt, function (err, resp, body) {
     if (err) {
-      log("网络请求失败 (" + path + "): " + err);
       cb({ ok: false, error: String(err) });
       return;
     }
@@ -125,14 +122,16 @@ function apiRequest(host, path, method, cookie, ua, data, cb) {
     } catch (e) {
       parsed = null;
     }
-    log("响应 (" + path + ") [" + status + "]: " + (body ? body.slice(0, 200) : "empty"));
     cb({ ok: true, status: status, data: parsed, raw: body });
   });
 }
 
 function run() {
+  log("#### 1. 初始化检查");
   var cookie = readStore(STORE.cookie);
   if (!cookie || cookie.indexOf("SESSION=") === -1) {
+    log("- ❌ 未检测到有效会话 (SESSION)");
+    log("- 💡 请在 Safari 打开 " + DEFAULT_HOST + " 登录刷新凭证");
     notify(TITLE + " 失败", "未找到登录凭证", "请在浏览器打开 " + DEFAULT_HOST + " 登录刷新 Cookie 凭证");
     $done();
     return;
@@ -142,11 +141,14 @@ function run() {
   var ua = readStore(STORE.ua) || DEFAULT_UA;
   var today = todayCN();
 
-  log("开始执行签到: host=" + host + ", auto_lottery=" + AUTO_LOTTERY);
+  log("- 目标站点: " + host);
+  log("- 凭证状态: 正常已加载 (SESSION)");
+  log("- 自动抽奖: " + (AUTO_LOTTERY ? "已开启" : "未开启"));
 
-  // 1. 获取签到状态与用户信息
+  log("#### 2. 查询签到状态与用户信息");
   apiRequest(host, "/api/sign-in/info", "GET", cookie, ua, null, function (ir) {
     if (!ir.ok) {
+      log("- ❌ 网络请求失败: " + ir.error);
       notify(TITLE + " 失败", "网络请求错误", "无法连接站点: " + ir.error);
       $done();
       return;
@@ -156,22 +158,29 @@ function run() {
     // 检查是否登录失效
     if (!info || info.success === false || ir.status === 401) {
       var errMsg = (info && info.message) || "登录已失效";
+      log("- ❌ 登录凭证已失效: " + errMsg);
+      log("- 💡 请在浏览器重新登录 " + host + " 刷新");
       notify(TITLE + " 失败", "登录凭证失效", errMsg + "\n请在浏览器重新登录 " + host + " 刷新");
-      writeStore(STORE.lastDay, ""); // 清除记录以允许重新签到
+      writeStore(STORE.lastDay, "");
       $done();
       return;
     }
 
     var username = info.username || "用户";
     var levelTitle = info.levelTitle || "";
-    var currentExp = info.exp || 0;
+    var currentExp = info.exp !== undefined ? info.exp : 0;
     var consDays = info.consecutiveDays || 0;
     var canSignIn = info.canSignIn === true;
     var canLottery = info.canLottery === true;
 
+    log("- 账号昵称: " + username + (levelTitle ? " (" + levelTitle + ")" : ""));
+    log("- 探花代币: " + currentExp + " 币");
+    log("- 连续天数: " + consDays + " 天");
+    log("- 今日签到: " + (canSignIn ? "待签到" : "已完成"));
+
     // 2. 签到逻辑
     if (!canSignIn) {
-      // 今日已签到
+      log("#### 3. 签到结果: 今日无需重复签到");
       writeStore(STORE.lastDay, today);
       var sub = "今日已签到 (连续 " + consDays + " 天)";
       var body = "用户: " + username + (levelTitle ? " (" + levelTitle + ")" : "") +
@@ -181,15 +190,17 @@ function run() {
       // 检查是否需要抽奖
       handleLottery(host, cookie, ua, currentExp, canLottery, function (lotteryMsg) {
         if (lotteryMsg) body += "\n" + lotteryMsg;
+        log("#### 4. 任务汇总完成");
         notify(TITLE, sub, body);
         $done();
       });
       return;
     }
 
-    // 执行签到 POST
+    log("#### 3. 发起每日签到请求");
     apiRequest(host, "/api/sign-in", "POST", cookie, ua, null, function (sr) {
       if (!sr.ok) {
+        log("- ❌ 签到请求网络异常: " + sr.error);
         notify(TITLE + " 失败", "签到请求网络异常", sr.error);
         $done();
         return;
@@ -198,6 +209,7 @@ function run() {
       var sd = sr.data;
       if (!sd || !sd.success) {
         var failMsg = (sd && sd.message) || "签到接口返回失败";
+        log("- ❌ 签到失败: " + failMsg);
         notify(TITLE + " 失败", "签到未成功", failMsg);
         $done();
         return;
@@ -208,6 +220,10 @@ function run() {
       var gained = sd.expGained || 1;
       var newCons = sd.consecutiveDays || (consDays + 1);
       var newExp = sd.currentExp !== undefined ? sd.currentExp : (currentExp + gained);
+
+      log("- ✅ 签到成功！获得奖励: +" + gained + " 探花币");
+      log("- 最新探花币: " + newExp + " 币 | 连续签到: " + newCons + " 天");
+
       var sub = "签到成功 (连续 " + newCons + " 天)";
       var body = "用户: " + username + (levelTitle ? " (" + levelTitle + ")" : "") +
                  "\n获得奖励: +" + gained + " 探花币" +
@@ -217,6 +233,7 @@ function run() {
       // 抽奖处理
       handleLottery(host, cookie, ua, newExp, canLottery, function (lotteryMsg) {
         if (lotteryMsg) body += "\n" + lotteryMsg;
+        log("#### 4. 任务汇总完成");
         notify(TITLE + " 成功", sub, body);
         $done();
       });
@@ -231,14 +248,17 @@ function handleLottery(host, cookie, ua, exp, canLottery, callback) {
     return;
   }
 
+  log("---- 检查抽奖条件");
   if (exp < 50) {
+    log("- ℹ️ 探花币不足 50 币 (当前 " + exp + " 币)，跳过抽奖");
     callback("抽奖: 探花币不足50 (" + exp + "/50)，未抽奖");
     return;
   }
 
-  // 先检查奖品库存状态
+  log("- 正在探测奖品库存状态...");
   apiRequest(host, "/api/lottery/status", "GET", cookie, ua, null, function (stRes) {
     if (!stRes.ok || !stRes.data) {
+      log("- ⚠️ 库存状态查询失败: " + (stRes.error || "网络错误"));
       callback("抽奖: 状态检查失败 (" + (stRes.error || "网络错误") + ")");
       return;
     }
@@ -246,20 +266,22 @@ function handleLottery(host, cookie, ua, exp, canLottery, callback) {
     var st = stRes.data.status || {};
     if (!stRes.data.success || !st.available) {
       var reason = st.message || "奖品库存已空，暂时无法抽奖";
-      log("抽奖不可用: " + reason);
+      log("- ℹ️ " + reason);
       callback("抽奖: " + reason);
       return;
     }
 
-    // 执行抽奖
+    log("- 奖品库存充足，发起转盘抽奖 POST");
     apiRequest(host, "/api/lottery", "POST", cookie, ua, null, function (lr) {
       if (!lr.ok || !lr.data) {
+        log("- ❌ 抽奖网络失败: " + (lr.error || "网络错误"));
         callback("抽奖: 请求失败 (" + (lr.error || "网络错误") + ")");
         return;
       }
 
       var ld = lr.data;
       if (!ld.success) {
+        log("- ❌ 抽奖未成功: " + (ld.message || "未知原因"));
         callback("抽奖: " + (ld.message || "抽奖未成功"));
         return;
       }
@@ -271,12 +293,15 @@ function handleLottery(host, cookie, ua, exp, canLottery, callback) {
         if (ld.code === "WIN_BUT_NO_LINKS") {
           prizeInfo += " (库存已空，请截图联系客服)";
         }
+        log("- " + prizeInfo);
       } else {
         prizeInfo = "未中奖 (欢迎下次再来)";
+        log("- " + prizeInfo);
       }
 
       if (ld.remainingExp !== undefined) {
         prizeInfo += "，剩余 " + ld.remainingExp + " 探花币";
+        log("- 剩余探花币: " + ld.remainingExp + " 币");
       }
 
       callback("抽奖: " + prizeInfo);
