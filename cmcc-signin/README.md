@@ -1,6 +1,6 @@
 # 📱 中国移动签到（Loon 插件）
 
-中国移动 APP 每日自动签到 + 自动领累计签到奖励，结果推送通知。依据 2026-12-03 的 Loon 抓包逆向整理，适配 Loon 3.5.1 (983)+ 新版 Script 语法。
+中国移动 APP 每日自动签到 + 自动领累计签到奖励，**Cookie 自动捕获，无需手填**。依据 2026-12-03 的 Loon 抓包逆向整理，适配 Loon 3.5.1 (983)+ 新版 Script 语法。
 
 ## 安装
 
@@ -9,6 +9,19 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-sign
 ```
 
 Loon → 配置 → 插件 → 添加，粘贴上面的地址。
+
+## Cookie 自动捕获（重点）
+
+装好插件后，**打开中国移动 APP，进一次签到页**（就是抓包里 `wx.10086.cn/qwhdhub/qwhdmark/...` 那个页面）。`Cookie自动捕获` 开关默认开着，请求脚本会自动：
+
+1. 拦下 `wx.10086.cn` 的请求，检查 Cookie 里有没有 `QWHD_SESSION_TOKEN` 或 `cmjsSSOCookie`（只认登录态，游客请求直接放行）。
+2. 把登录 Cookie 和带 token 的 referer 存进 Loon 本地存储（`cmcc_cookie` / `cmcc_referer`）。
+3. 收到「登录态已自动更新 ✓」通知，就成了。之后签到脚本每次自动读，不用再手填。
+4. Cookie/来源页变化时才会再写、再通知，平时刷新页面不会一直弹。
+
+Cookie 失效（抓包里的 `QWHD_SESSION_TOKEN` 带当天时间戳，过期常见）：**重新打开一次签到页**即可自动续上，不用改插件。
+
+手动兜底：`cookie` / `referer` 两个参数留空即用捕获值；实在捕获不到，也可在里面粘贴整段 Cookie。
 
 ## 抓包确认的链路
 
@@ -24,20 +37,12 @@ Loon → 配置 → 插件 → 添加，粘贴上面的地址。
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `Cookie` | 空 | **必填**。wx.10086.cn 的整段登录 Cookie |
-| `来源页` | 签到页 URL | 一般无需改；服务端校验 referer token 时填带 token 的完整 URL |
+| `Cookie自动捕获` | 开 | 访问签到页时自动抓登录态，保持开启 |
+| `Cookie（手动兜底）` | 空 | 留空用自动捕获值；捕获失败才手填整段 Cookie |
+| `来源页（手动兜底）` | 空 | 留空用自动捕获的 referer（带登录 token） |
 | `自动领奖` | 开 | 签到后自动领取累计签到任务 |
 | `执行时间` | `0 5 * * *` | 默认每天 00:05 |
-| `推送结果` | 开 | 通知显示签到/领奖结果 |
-
-## 获取 Cookie
-
-HAR 由 Loon 导出时 **Cookie 值会被打码成 `***`**，请自行抓原值：
-
-1. 浏览器登录 `wx.10086.cn` 签到页，或用 Charles / Stream / HTTPCanary 抓一次手动签到。
-2. 复制 `wx.10086.cn` 请求的整段 `Cookie` 请求头，粘到插件参数里。
-3. 重点包含 `QWHD_SESSION_TOKEN`、`cmjsSSOCookie`、`cmtokenid`；缺了会跳登录或 `code` 非 SUCCESS。
-4. `QWHD_SESSION_TOKEN` 带当天时间戳，Cookie 失效就重新抓一次替换。
+| `推送结果` | 开 | 通知显示签到/领奖/捕获结果 |
 
 ## 使用
 
@@ -47,6 +52,7 @@ HAR 由 Loon 导出时 **Cookie 值会被打码成 `***`**，请自行抓原值�
 
 ## 注意
 
-- 脚本用 `$httpClient` 自己发请求，**不需要 MitM**，也不用配 `[Mitm] hostname`。
+- 捕获脚本只从请求头读登录态并存到本地，**放行原请求**，不改流量，不需要 MitM 证书。
+- 签到脚本的 `$httpClient` 自己发请求，也不需要配 `[Mitm] hostname`。
 - 请求头里的 `login-check: 1`、`origin`、`referer`、`x-requested-with` 是抓包原样，别删。
-- Cookie 是登录凭据，分享插件前记得清空。
+- 登录 Cookie 只存在手机 Loon 的 `$persistentStore` 里，不会上传；分享插件前把两个兜底参数留空。

@@ -2,8 +2,14 @@
 // 抓包依据：POST /qwhdhub/api/mark/mark31/domark {"date":"YYYYMMDD"}
 //          POST /qwhdhub/api/mark/mark31/taskAward/<任务ID> {}
 var arg = $argument || {};
-var cookie = arg.cookie || "";
-var referer = arg.referer || "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002";
+function stored(k) {
+  try { var v = $persistentStore.read(k); return v ? String(v) : ""; } catch (e) { return ""; }
+}
+// Cookie 优先用「自动捕获」存下来的；参数里手填的作为兜底
+var cookie = String(arg.cookie || "").trim() || stored("cmcc_cookie");
+var referer = String(arg.referer || "").trim() ||
+  stored("cmcc_referer") ||
+  "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002";
 var autoAward = arg.auto_award === true;
 var notify = arg.notify === true;
 
@@ -39,7 +45,7 @@ function finish(title, content) {
 }
 
 if (!cookie) {
-  finish("签到失败", "未填写 Cookie，请从抓包复制 wx.10086.cn 的整段 Cookie");
+  finish("签到失败", "未捕获到 Cookie：请打开中国移动 APP 签到页让脚本自动抓取，或在插件 Cookie 参数里手填");
 } else {
   var date = todayStr();
   var signBody = JSON.stringify({ date: date });

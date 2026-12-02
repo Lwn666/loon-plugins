@@ -1,5 +1,5 @@
 #!name=📱 中国移动签到
-#!desc=中国移动 APP 每日签到（domark）并自动领取累计签到奖励，结果推送通知
+#!desc=中国移动 APP 每日签到（domark）+ 自动捕获 Cookie + 自动领取累计签到奖励，结果推送通知
 #!author=Lwn666
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-signin/README.md
 #!category=签到
@@ -16,19 +16,25 @@
 #      → data.taskAwardChance 给出可领的累计签到任务 ID
 #   ② POST .../taskAward/<任务ID>  Body: {}  → 领取奖品
 #
-# 【Cookie】
-#   wx.10086.cn 的登录 Cookie 需自行抓取并填入下方 Cookie 参数
-#   抓包里的 QWHD_SESSION_TOKEN 带当天时间戳，失效后重新抓一次替换
+# 【Cookie 自动捕获】
+#   打开中国移动 APP 签到页时，capture 脚本从 wx.10086.cn 请求头里
+#   截下含 QWHD_SESSION_TOKEN / cmjsSSOCookie 的登录态，存到本地。
+#   签到脚本优先读捕获值，Cookie 参数只作为手动兜底。
+#   Cookie 失效后重新打开一次签到页即可自动续上。
 # ============================================================
 
 [Argument]
-cookie = input,"",tag=Cookie,desc=粘贴 wx.10086.cn 的整段 Cookie（需含 QWHD_SESSION_TOKEN 等登录项），切勿外传
-referer = input,"https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002",tag=来源页,desc=签到页地址，一般无需修改
+CAPTURE_ENABLE = switch,true,tag=Cookie自动捕获,desc=打开/刷新中国移动 APP 签到页时自动抓取登录 Cookie，需保持开启
+cookie = input,"",tag=Cookie（手动兜底）,desc=一般留空即可（用自动捕获的）；捕获失效时可在此粘贴整段 Cookie
+referer = input,"",tag=来源页（手动兜底）,desc=一般留空（用自动捕获的 referer，带登录 token）
 auto_award = switch,true,tag=自动领奖,desc=签到后自动领取 taskAwardChance 里的累计签到奖励
 cron_expr = input,"0 5 * * *",tag=执行时间,desc=默认每天 00:05
 notify = switch,true,tag=推送结果
 
 [Script]
+# Cookie 自动捕获：访问 wx.10086.cn 签到页时截下登录态（只改本地存储，放行请求）
+request if ${url} ~= /^https:\/\/wx\.10086\.cn\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-capture.js", {${notify}}) with tag="移动Cookie捕获", timeout=20, enable=${CAPTURE_ENABLE}
+
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动签到", timeout=120, debug=false
 
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动手动签到", img_url="arrow.clockwise", timeout=120, debug=false
