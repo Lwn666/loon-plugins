@@ -43,6 +43,14 @@ notify = switch,true,tag=推送结果
 debug = switch,false,tag=调试模式,desc=开启后输出详细日志（排查 CK 捕获用）
 
 [Script]
+# ============ 长效登录方案（逆向 10086.js，免开 APP）============
+# ① 参数捕获：在已登录的 APP 里触发一次登录，截获 autoLogin 加密参数
+request if ${url} ~= /uamonekeylogin\/autoLogin/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-app-capture.js") with tag="移动登录参数捕获", timeout=20, requires_body=true
+
+# ② 定时换票：用捕获的参数重放 autoLogin 换新 Cookie（每天 08:00，早于签到）
+cron "0 8 * * *" then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-ticket.js") with tag="移动自动换票", timeout=30
+
+# ============ 原有方案：Cookie 自动捕获 + 保活 ============
 # Cookie 自动捕获：访问 wx.10086.cn 签到页时截下登录态（只改本地存储，放行请求）
 request if ${url} ~= /wx\.10086\.cn/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-capture.js", {${notify}, ${debug}}) with tag="移动Cookie捕获", timeout=20, enable=${CAPTURE_ENABLE}
 
@@ -57,4 +65,4 @@ cron ${KEEPALIVE_CRON} then script("https://raw.githubusercontent.com/Lwn666/loo
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-status.js") with tag="移动CK状态", img_url="doc.text", timeout=20
 
 [MITM]
-hostname = wx.10086.cn
+hostname = wx.10086.cn, client.app.coc.10086.cn

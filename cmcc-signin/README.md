@@ -113,6 +113,37 @@ Cookie 失效（抓包里的 `QWHD_SESSION_TOKEN` 带当天时间戳，过期常
 
 抓包里确实领到的奖品：`3签500MB日包`（2026-12-03 00:01:53，prizeId 2021022095，`status=UNUSED` 未使用）。
 
+## 🚀 长效换票方案（逆向 10086.js，终极免开 APP）
+
+从开源项目 `ChinaTelecomOperators/ChinaMobile` 的 `10086.js`（已脱壳，见 `references` 或 workspace 的 `10086.deob3.js`）扒出的核心机制：不靠保活续命，而是**用一批长效设备参数每天重放 APP 的 `autoLogin` 接口，服务端直接吐一个新 Cookie**。设备参数（imei/sn/xk/ak/appKey）是长期不变的，所以从此彻底不用打开 APP。
+
+**加密链路（全部用爸爸 HAR 的真实数据逐字节验证过）**：
+
+```
+AES-128-CBC + PKCS7，IV 默认 9791027341711819：
+  x-qen=2  → key bAIgvwAuA4tbDr9d
+  x-qen=12 → key V0dSUFZtS1NWRnJa, IV UkdWMVpWTVVWaGVq
+  x-qen=14 → key tVkdaRWRY0ZkV1Vr, IV VjFSQ1ZtVkQxRTlQ
+RSA-1024 公钥加密 cellNum = "leadeon"+手机号+yyyyMMddHHmmss
+x-token = AES(xk_path_time_nonce, REQUEST_CRYPT_2)
+xs      = MD5(url + "_" + body明文 + "_Leadeon/SecurityOrganization")
+x-sign  = MD5(x-token + "_" + time + "_" + nonce + "_" + JSESSIONID)
+```
+
+验证结果：从 HAR 的 x-qen=14 autoLogin 解出的参数，重建的 `x-token`/`xs`/`x-sign` 与抓包原值**完全一致**。
+
+**用法**：
+
+1. 装好插件（含三条新规则：参数捕获 / 定时换票 / 原签到）。
+2. **只需一次**：在已登录的中国移动 APP 里触发一次登录（下拉刷新签到页、或退出重进 APP），`cmcc-app-capture.js` 会拦下 `autoLogin` 请求、AES 解出参数存本地，弹「登录参数已捕获 ✓」。
+3. 之后每天 08:00 `cmcc-ticket.js` 自动重放换票，拿到新 Cookie；00:05（或设定时间）签到脚本用新 Cookie 签到领奖。**全程不用打开 APP**。
+4. Loon 首页点「移动CK状态」可看捕获时间、签发时间、有效期。
+
+**注意**：
+- 换票需要 Loon Build 988+（用内置 `$crypto.aes`）和 JS BigInt（RSA 加密 cellNum）。
+- 若 APP 触发的是滑块风险用户（带 devToken），捕获会跳过——正常登录账号不受影响。
+- 原「Cookie 自动捕获 + 保活」方案保留作兜底，两条路都通。
+
 ## CK 有效期（抓包 Set-Cookie 实测）
 
 | Cookie | 有效期 | 含义 |
