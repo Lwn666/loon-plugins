@@ -213,5 +213,29 @@ let expiredNote = '';
 })();
 check('expired CK hint', /CK 已过期/.test(expiredNote) && /签到页刷新/.test(expiredNote));
 
+
+// ---- CK 保活脚本 ----
+const kaCode = fs.readFileSync(path.join(__dirname, 'cmcc-keepalive.js'), 'utf8');
+function runKeepAlive(arg, store, resp) {
+  const notes = [], logs = [];
+  const sandbox = {
+    $argument: arg,
+    console: { log: (...a) => logs.push(a.join(' ')) },
+    $persistentStore: { read: k => store[k], write: (v, k) => { store[k] = String(v); return true; } },
+    $notification: { post: (t, s, c) => notes.push(t + ': ' + c) },
+    $httpClient: { post: (o, cb) => cb(null, { status: 200 }, JSON.stringify(resp)) },
+    $done: () => logs.push('DONE'), Date, String, JSON, Object, Array
+  };
+  vm.runInNewContext(kaCode, sandbox, { timeout: 3000 });
+  return { notes, logs, store };
+}
+const kaOk = runKeepAlive({ cookie: 'c', notify: true }, {}, { code: 'SUCCESS', msg: '成功' });
+check('keepalive: success silent', kaOk.notes.length === 0 && /续期成功/.test(kaOk.logs.join('')));
+check('keepalive: last time saved', !!kaOk.store['cmcc_keepalive_ok']);
+const kaBad = runKeepAlive({ cookie: 'c', notify: true }, {}, { code: 'FAILED', msg: '未登录' });
+check('keepalive: fail notifies once', kaBad.notes.length === 1 && /CK 保活失败/.test(kaBad.notes[0]));
+const kaBad2 = runKeepAlive({ cookie: 'c', notify: true }, { cmcc_keepalive_bad: '未登录' }, { code: 'FAILED', msg: '未登录' });
+check('keepalive: repeat fail silent', kaBad2.notes.length === 0);
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
