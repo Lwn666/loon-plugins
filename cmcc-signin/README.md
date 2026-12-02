@@ -10,6 +10,21 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-sign
 
 Loon → 配置 → 插件 → 添加，粘贴上面的地址。
 
+## 需要哪些 Cookie（爸爸 2026-12-03 贴的真实请求头）
+
+签到接口 `markstatus` / `domark` / `taskAward` 都带同一整套 Cookie。逐项核对后：
+
+| Cookie | 作用 | 必需？ |
+|---|---|---|
+| `QWHD_SESSION_TOKEN` | 签到会话令牌，服务端据此认登录态 | **核心**，必须有 |
+| `cmjsSSOCookie` / `cmtokenid` | 移动统一登录 SSO 凭据 | **核心**，必须有 |
+| `qwhd_center_router` | 签到中心路由 | 建议带上 |
+| `9e4e5fa7244c6b6e_gdp_*` | 个推/统计埋点（cs1、gio_id、session_id、sequence_ids、user_key） | 非必需，原样带更稳 |
+| `CM_ORG_LOG` / `userMobileForBigData` / `gdp_user_id` / `route` / `yx` / `grayscale` / `_zw_kvani5r` | 渠道、灰度、风控埋点 | 非必需，原样带更稳 |
+| referer 里的 `token=QWHDSSOD...` | 签到页 SSO token | **建议带上**（脚本连 referer 一起存） |
+
+结论：脚本**整段原样保存 + 原样发送**所有 Cookie（爸爸贴的 14 行全收），不做裁剪——服务端风控可能校验组合，少带反而翻车。判断是否登录态只看 `QWHD_SESSION_TOKEN` 或 `cmjsSSOCookie` 在不在，游客请求直接放行。
+
 ## Cookie 自动捕获（重点）
 
 装好插件后，**打开中国移动 APP，进一次签到页**（就是抓包里 `wx.10086.cn/qwhdhub/qwhdmark/...` 那个页面）。`Cookie自动捕获` 开关默认开着，请求脚本会自动：

@@ -89,5 +89,41 @@ const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, 
 check('sign-fail: no award calls', c.calls.length === 1);
 check('sign-fail: $done once', c.doneCount === 1);
 
+
+// ---- 爸爸 2026-12-03 真实请求头（多行 cookie）----
+const realCookies = [
+  'qwhd_center_router=ly',
+  'QWHD_SESSION_TOKEN=***',
+  '9e4e5fa7244c6b6e_gdp_cs1=gioenc-09271184962',
+  '9e4e5fa7244c6b6e_gdp_gio_id=gioenc-09271184962',
+  '9e4e5fa7244c6b6e_gdp_sequence_ids={%22globalKey%22:100}',
+  '9e4e5fa7244c6b6e_gdp_session_id=ad0891bf-5df8-40ef',
+  'CM_ORG_LOG=W!1!3',
+  'cmjsSSOCookie=B0913ssoid...@js.ac.10086.cn',
+  'cmtokenid=B0913ssoid...@js.ac.10086.cn',
+  'userMobileForBigData=44658d481',
+  'gdp_user_id=gioenc-04793dcg',
+  'route=98d777c6e810b432847dc23480431e33',
+  'yx=1601062002',
+  'grayscale=huaian'
+];
+const realReq = {
+  url: 'https://wx.10086.cn/qwhdhub/api/mark/mark31/markstatus',
+  headers: {
+    'content-type': 'application/json;charset=UTF-8',
+    'user-agent': 'Mozilla/5.0 (iPhone) leadeon/12.5.9',
+    'referer': 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002&token=QWHDSSOD20261203T000145717DU1021122301Hcs795R538548',
+    'login-check': '1',
+    // Loon 对同名 Header 可能给数组：
+    'cookie': realCookies
+  }
+};
+const real = runCapture('real-header', realReq, { notify: true }, {});
+check('real: multi-line cookies merged', real.store['cmcc_cookie'] && real.store['cmcc_cookie'].indexOf('QWHD_SESSION_TOKEN') >= 0 && real.store['cmcc_cookie'].indexOf('cmtokenid') >= 0,
+  'len=' + (real.store['cmcc_cookie'] || '').length);
+check('real: all 14 cookies kept', (real.store['cmcc_cookie'] || '').split('; ').filter(Boolean).length === realCookies.length);
+check('real: token referer stored', /token=QWHDSSOD/.test(real.store['cmcc_referer'] || ''));
+check('real: notice + $done once', real.notes.length === 1 && real.log.filter(x => x.startsWith('DONE')).length === 1);
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
