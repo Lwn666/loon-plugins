@@ -1,0 +1,104 @@
+// 中国移动 APP 签到脚本（Loon 3.5.1 (983)+ 新版 Script 语法）
+// 抓包依据：POST /qwhdhub/api/mark/mark31/domark {"date":"YYYYMMDD"}
+//          POST /qwhdhub/api/mark/mark31/taskAward/<任务ID> {}
+var arg = $argument || {};
+var cookie = arg.cookie || "";
+var referer = arg.referer || "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002";
+var autoAward = arg.auto_award === true;
+var notify = arg.notify === true;
+
+var BASE = "https://wx.10086.cn/qwhdhub/api/mark/mark31";
+var UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148/wkwebview leadeon/12.5.9/CMCCIT";
+
+function pad(n) { return n < 10 ? "0" + n : "" + n; }
+function todayStr() {
+  var d = new Date();
+  return "" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate());
+}
+function parse(t) {
+  try { return JSON.parse(typeof t === "string" ? t : String(t)); } catch (e) { return null; }
+}
+function brief(t) { return String(t == null ? "" : t).slice(0, 200); }
+function errMsg(e) { return e && (e.code || e.message) ? (e.code + " " + e.message) : String(e); }
+function makeHeaders(body) {
+  return {
+    "content-type": "application/json;charset=UTF-8",
+    "accept": "*/*",
+    "x-requested-with": "XMLHttpRequest",
+    "origin": "https://wx.10086.cn",
+    "referer": referer,
+    "login-check": "1",
+    "user-agent": UA,
+    "cookie": cookie
+  };
+}
+function finish(title, content) {
+  console.log(title + " | " + content);
+  if (notify) $notification.post(title, "", content);
+  $done();
+}
+
+if (!cookie) {
+  finish("签到失败", "未填写 Cookie，请从抓包复制 wx.10086.cn 的整段 Cookie");
+} else {
+  var date = todayStr();
+  var signBody = JSON.stringify({ date: date });
+  $httpClient.post({
+    url: BASE + "/domark",
+    headers: makeHeaders(signBody),
+    body: signBody,
+    timeout: 15000
+  }, function (error, response, body) {
+    if (error) {
+      finish("签到失败", "签到请求错误: " + errMsg(error));
+      return;
+    }
+    var res = parse(body);
+    if (!res || res.code !== "SUCCESS") {
+      finish("签到失败", "签到返回: " + brief(body));
+      return;
+    }
+    // PRIZE_NO_CONFIG / ALREADY_MARK 等 status 属服务端正常响应，code=SUCCESS 即视为已签
+    var chances = (res.data && res.data.taskAwardChance) || [];
+    var ids = [];
+    for (var i = 0; i < chances.length; i++) {
+      var id = chances[i] && chances[i].id;
+      if (id && ids.indexOf(String(id)) < 0) ids.push(String(id));
+    }
+    if (!autoAward || ids.length === 0) {
+      finish("签到成功", date + " 已签到" + (ids.length ? "，待领奖 " + ids.length + " 项（自动领奖已关）" : "，暂无可领奖项"));
+      return;
+    }
+    var won = [], failed = [], left = ids.length;
+    for (var k = 0; k < ids.length; k++) {
+      (function (taskId) {
+        var awardBody = "{}";
+        $httpClient.post({
+          url: BASE + "/taskAward/" + taskId,
+          headers: makeHeaders(awardBody),
+          body: awardBody,
+          timeout: 15000
+        }, function (e2, r2, b2) {
+          if (e2) {
+            failed.push(taskId + ":" + errMsg(e2));
+          } else {
+            var j2 = parse(b2);
+            if (j2 && j2.code === "SUCCESS") {
+              var name = (j2.data && j2.data.prizeName) ? j2.data.prizeName : taskId;
+              won.push(name);
+            } else {
+              failed.push(taskId + ":" + brief(b2));
+            }
+          }
+          left--;
+          if (left === 0) {
+            var text = date + " 已签到";
+            if (won.length) text += "，领奖: " + won.join("、");
+            if (failed.length) text += "，失败: " + failed.join("、");
+            finish(failed.length ? "部分成功" : "签到成功", text);
+          }
+        });
+      })(ids[k]);
+    }
+  });
+}
