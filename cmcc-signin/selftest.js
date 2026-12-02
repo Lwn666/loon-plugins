@@ -1,18 +1,23 @@
 // 本地桩测试：node selftest.js
-// 模拟 Loon 运行时验证签到+领奖链路、去重、$done 只调用一次
+// 模拟 Loon 运行时验证：Cookie 自动捕获、签到+领奖链路、去重、$done 只调用一次
 const fs = require('fs'), vm = require('vm'), path = require('path');
-const code = fs.readFileSync(path.join(__dirname, 'cmcc-signin.js'), 'utf8');
+const signCode = fs.readFileSync(path.join(__dirname, 'cmcc-signin.js'), 'utf8');
+const capCode = fs.readFileSync(path.join(__dirname, 'cmcc-capture.js'), 'utf8');
 let failed = 0;
 function check(name, cond, detail) {
   console.log((cond ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
   if (!cond) failed++;
 }
-function run(name, arg, domarkResp, awardResp) {
+function run(name, arg, domarkResp, awardResp, store) {
   const calls = [], notes = [], log = [];
+  store = store || {};
   const sandbox = {
     $argument: arg,
     console: { log: (...a) => log.push(a.join(' ')) },
-    $persistentStore: { read: () => undefined, write: () => true },
+    $persistentStore: {
+      read: k => store[k],
+      write: (v, k) => { store[k] = String(v); return true; }
+    },
     $notification: { post: (t, s, c) => notes.push(t + ': ' + c) },
     $httpClient: {
       post: (o, cb) => {
@@ -24,21 +29,65 @@ function run(name, arg, domarkResp, awardResp) {
     $done: (...a) => log.push('DONE(' + a.length + ')'),
     Date, String, JSON, Object, Array
   };
-  vm.runInNewContext(code, sandbox, { timeout: 3000 });
+  vm.runInNewContext(signCode, sandbox, { timeout: 3000 });
   return { calls, notes, log, doneCount: log.filter(x => x.startsWith('DONE')).length };
 }
+function runCapture(name, request, arg, store) {
+  const notes = [], log = [];
+  store = store || {};
+  const sandbox = {
+    $argument: arg,
+    $request: request,
+    console: { log: (...a) => log.push(a.join(' ')) },
+    $persistentStore: {
+      read: k => store[k],
+      write: (v, k) => { store[k] = String(v); return true; }
+    },
+    $notification: { post: (t, s, c) => notes.push(t + ': ' + c) },
+    $done: (...a) => log.push('DONE(' + a.length + ')'),
+    Date, String, JSON, Object, Array
+  };
+  vm.runInNewContext(capCode, sandbox, { timeout: 3000 });
+  return { notes, log, store };
+}
+
 const dm = { code: 'SUCCESS', status: 'PRIZE_NO_CONFIG', data: { taskAwardChance: [{ id: '310080' }, { id: '310079' }, { id: '310080' }] } };
 const aw = { code: 'SUCCESS', data: { prizeName: '3签500MB日包' } };
-const a = run('full', { cookie: 'QWHD_SESSION_TOKEN=x', auto_award: true, notify: true }, dm, aw);
-check('full: domark called', a.calls[0].endsWith('/domark'));
+
+// ---- 捕获脚本 ----
+const captured = runCapture('capture-login', {
+  url: 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301',
+  headers: { cookie: 'QWHD_SESSION_TOKEN=ABC123; cmjsSSOCookie=xyz', referer: 'https://wx.10086.cn/qwhdmark?token=QWHDSSOD123' }
+}, { notify: true }, {});
+check('capture: cookie stored', captured.store['cmcc_cookie'] && captured.store['cmcc_cookie'].indexOf('QWHD_SESSION_TOKEN') >= 0);
+check('capture: token referer stored', /token=QWHDSSOD123/.test(captured.store['cmcc_referer'] || ''));
+check('capture: notice sent', captured.notes.length === 1);
+check('capture: $done once', captured.log.filter(x => x.startsWith('DONE')).length === 1);
+
+const guest = runCapture('capture-guest', {
+  url: 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301',
+  headers: { cookie: 'gdp_user_id=gioenc-123' }
+}, { notify: true }, {});
+check('capture: guest cookie ignored', !guest.store['cmcc_cookie']);
+check('capture: guest $done once', guest.log.filter(x => x.startsWith('DONE')).length === 1);
+
+// ---- 签到脚本：使用捕获的 Cookie ----
+const a = run('full', { auto_award: true, notify: true }, dm, aw, {
+  'cmcc_cookie': 'QWHD_SESSION_TOKEN=ABC123',
+  'cmcc_referer': 'https://wx.10086.cn/qwhdmark?token=QWHDSSOD123'
+});
+check('full: domark called with captured cookie', a.calls[0].endsWith('/domark'));
 check('full: awards deduped (2 calls)', a.calls.length === 3, 'calls=' + a.calls.length);
 check('full: notice has prize', /3签500MB日包/.test(a.notes.join('')));
 check('full: $done once', a.doneCount === 1);
-const b = run('no-cookie', { auto_award: true }, dm, aw);
+
+const b = run('no-cookie', { auto_award: true }, dm, aw, {});
 check('no-cookie: no http calls', b.calls.length === 0);
 check('no-cookie: $done once', b.doneCount === 1);
-const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, aw);
+
+const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, aw, {});
 check('sign-fail: no award calls', c.calls.length === 1);
 check('sign-fail: $done once', c.doneCount === 1);
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
