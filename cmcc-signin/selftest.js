@@ -190,5 +190,28 @@ const tp = runCapture('token-time', timeProbe, { notify: false }, {});
 check('token time parses YYYYMMDDTHHMMSS', tp.store['cmcc_token_time'] === '2026-12-03 00:01:46',
   'got=' + tp.store['cmcc_token_time']);
 
+
+// ---- CK 过期：登录失效类错误识别为 CK 已过期 ----
+let expiredNote = '';
+(function () {
+  const local = { notes: [], logs: [] };
+  const sandbox = {
+    $argument: { cookie: 'old', notify: true },
+    console: { log: (...a) => local.logs.push(a.join(' ')) },
+    $persistentStore: { read: () => undefined, write: () => true },
+    $notification: { post: (t, s, c) => local.notes.push(t + ': ' + c) },
+    $httpClient: {
+      post: (o, cb) => {
+        if (o.url.indexOf('/markstatus') >= 0) cb(null, { status: 200 }, JSON.stringify({ code: 'FAILED', msg: '未登录', status: 'NOT_LOGIN' }));
+        else cb(null, { status: 200 }, '{}');
+      }
+    },
+    $done: () => {}, Date, String, JSON, Object, Array, RegExp
+  };
+  vm.runInNewContext(signCode, sandbox, { timeout: 3000 });
+  expiredNote = local.notes.join('');
+})();
+check('expired CK hint', /CK 已过期/.test(expiredNote) && /签到页刷新/.test(expiredNote));
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
