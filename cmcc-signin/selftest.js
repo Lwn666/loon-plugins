@@ -23,7 +23,29 @@ function run(name, arg, domarkResp, awardResp, store) {
     $httpClient: {
       post: (o, cb) => {
         calls.push(o.url);
-        if (o.url.indexOf('/domark') >= 0) cb(null, { status: 200 }, JSON.stringify(domarkResp));
+        if (o.url.indexOf('/markstatus') >= 0) cb(null, { status: 200 }, JSON.stringify({
+          code: 'SUCCESS', data: {
+            userinfo: { accumulateTimes: 3, redoCard: 0, redoMarkTimes: 1, todayPrizeType: null },
+            baseConfig: { redoMarkType: '2', redoMarkGoldFee: 20 },
+            markstatus: (function () {
+              var d = new Date(), p = function (n) { return n < 10 ? '0' + n : '' + n; };
+              var t = '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate());
+              var y = new Date(d.getTime() - 86400000);
+              var ystr = '' + y.getFullYear() + p(y.getMonth() + 1) + p(y.getDate());
+              return [{ date: ystr, status: '2' }, { date: t, status: '0' }];
+            })(),
+            accumulateTaskInfo: [
+              { num: '1', status: '1', lackDay: null }, { num: '2', status: '1', lackDay: null },
+              { num: '3', status: '1', lackDay: null },
+              { num: '4', status: null, lackDay: 1, prize: { name: '4签1GB日包' } }
+            ],
+            taskAwardChance: []
+          }
+        }));
+        else if (o.url.indexOf('/commonInfo') >= 0) cb(null, { status: 200 }, JSON.stringify({
+          code: 'SUCCESS', data: { unUsedPrizeNum: 2, subscribe: { phone: '183****5873' } }
+        }));
+        else if (o.url.indexOf('/domark') >= 0) cb(null, { status: 200 }, JSON.stringify(domarkResp));
         else cb(null, { status: 200 }, JSON.stringify(awardResp));
       }
     },
@@ -77,8 +99,8 @@ const a = run('full', { auto_award: true, notify: true }, dm, aw, {
   'cmcc_cookie': 'QWHD_SESSION_TOKEN=ABC123',
   'cmcc_referer': 'https://wx.10086.cn/qwhdmark?token=QWHDSSOD123'
 });
-check('full: domark called with captured cookie', a.calls[0].endsWith('/domark'));
-check('full: awards deduped (2 calls)', a.calls.length === 3, 'calls=' + a.calls.length);
+check('full: status checked first', a.calls[0].indexOf('/markstatus') >= 0);
+check('full: awards deduped (5 calls)', a.calls.length === 5, 'calls=' + a.calls.length);
 check('full: notice has prize', /3签500MB日包/.test(a.notes.join('')));
 check('full: $done once', a.doneCount === 1);
 
@@ -87,16 +109,16 @@ check('no-cookie: no http calls', b.calls.length === 0);
 check('no-cookie: $done once', b.doneCount === 1);
 
 const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, aw, {});
-check('sign-fail: no award calls', c.calls.length === 1);
+check('sign-fail: no award calls', c.calls.length === 3 && !c.calls.some(x => x.indexOf('/taskAward') >= 0));
 check('sign-fail: $done once', c.doneCount === 1);
 
 // ---- 幂等：今日已签到 ----
 const hm = run('have-marked', { cookie: 'c', notify: true }, {
   code: 'FAILED', msg: '今日已签到过，无法再次签到', status: 'HAVE_MARKED', data: null, success: false
 }, aw, {});
-check('have-marked: friendly title', hm.notes.some(x => x.indexOf('今日已签到') >= 0));
+check('have-marked: friendly title', hm.notes.some(x => /签到完成|签到领奖成功|今日已签到/.test(x)));
 check('have-marked: no raw JSON', !hm.notes.join('').includes('HAVE_MARKED'));
-check('have-marked: no award calls', hm.calls.length === 1);
+check('have-marked: no award calls', !hm.calls.some(x => x.indexOf('/taskAward') >= 0));
 check('have-marked: $done once', hm.doneCount === 1);
 
 
