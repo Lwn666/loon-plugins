@@ -60,11 +60,24 @@ if (!cookie) {
       return;
     }
     var res = parse(body);
-    if (!res || res.code !== "SUCCESS") {
-      finish("签到失败", "签到返回: " + brief(body));
+    if (!res) {
+      finish("签到失败", "服务端返回无法解析：" + brief(body));
       return;
     }
-    // PRIZE_NO_CONFIG / ALREADY_MARK 等 status 属服务端正常响应，code=SUCCESS 即视为已签
+    var code = String(res.code || "");
+    var status = String(res.status || "");
+    var msg = String(res.msg || "");
+    // 幂等：今天已经签过是正常状态，不算失败
+    if (code !== "SUCCESS") {
+      if (status === "HAVE_MARKED" || status === "ALREADY_MARK" || msg.indexOf("已签到") >= 0) {
+        finish("今日已签到", date + " 已经签到过了，无需重复签到");
+      } else {
+        // 其他失败只显示服务端提示，不把整坨 JSON 甩给爸爸
+        finish("签到失败", msg ? msg + (status ? "（" + status + "）" : "") : ("服务端返回 " + brief(body)));
+      }
+      return;
+    }
+    // code=SUCCESS 即已签到；PRIZE_NO_CONFIG 等 status 是服务端正常响应
     var chances = (res.data && res.data.taskAwardChance) || [];
     var ids = [];
     for (var i = 0; i < chances.length; i++) {
@@ -72,7 +85,7 @@ if (!cookie) {
       if (id && ids.indexOf(String(id)) < 0) ids.push(String(id));
     }
     if (!autoAward || ids.length === 0) {
-      finish("签到成功", date + " 已签到" + (ids.length ? "，待领奖 " + ids.length + " 项（自动领奖已关）" : "，暂无可领奖项"));
+      finish("签到成功", date + " 签到成功" + (ids.length ? "，有 " + ids.length + " 项累计奖励可领（自动领奖已关）" : "，暂无可领奖项"));
       return;
     }
     var won = [], failed = [], left = ids.length;
@@ -98,7 +111,7 @@ if (!cookie) {
           }
           left--;
           if (left === 0) {
-            var text = date + " 已签到";
+            var text = date + " 签到成功";
             if (won.length) text += "，领奖: " + won.join("、");
             if (failed.length) text += "，失败: " + failed.join("、");
             finish(failed.length ? "部分成功" : "签到成功", text);
