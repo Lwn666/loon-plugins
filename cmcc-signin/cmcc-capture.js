@@ -1,99 +1,138 @@
 /**
- * 中国移动签到 — Cookie 自动捕获（http-request 脚本）
+ * 中国移动签到 — Cookie 自动捕获（http-request）
  *
- * 爸爸打开中国移动 APP 的签到页时，本脚本从请求头里把登录态截下来，
- * 存进 $persistentStore，签到脚本以后直接读，不用再手填 Cookie。
+ * 触发：打开中国移动 APP 签到页，wx.10086.cn 的任意请求
+ * 存储：cmcc_cookie（累积合并后的整段 Cookie）/ cmcc_referer / cmcc_capture_time
  *
- * 判定登录态：Cookie 必须含 QWHD_SESSION_TOKEN 或 cmjsSSOCookie（游客请求不放行）
- * 变化才写入并通知，避免每次刷新都弹消息。
+ * 关键：中国移动把登录态拆成 16 行独立的 cookie header。
+ * Loon 的 $request.headers 在不同版本里可能只暴露其中一个、或合并成一个字符串，
+ * 所以这里按 xiaoheihe capture 的去重合并思路：每次请求把拿到的 cookie 项
+ * 合并进已存值（新值覆盖旧值），跨多次请求攒齐，凑齐关键项才算捕获成功。
  */
-var KEY_COOKIE = "cmcc_cookie";
-var KEY_REFERER = "cmcc_referer";
-var KEY_TIME = "cmcc_capture_time";
+var STORE = {
+  cookie: "cmcc_cookie",
+  referer: "cmcc_referer",
+  time: "cmcc_capture_time",
+  attempts: "cmcc_capture_attempts",
+  lastUrl: "cmcc_last_url"
+};
 var TAG = "[移动捕获]";
+var KEYS = ["QWHD_SESSION_TOKEN", "cmjsSSOCookie", "cmtokenid"];
 
 function log(m) { console.log(TAG + " " + m); }
+function read(k) { try { var v = $persistentStore.read(k); return v ? String(v) : ""; } catch (e) { return ""; } }
+function write(k, v) { try { $persistentStore.write(String(v), k); return true; } catch (e) { return false; } }
 
-// Loon 对同名 Header（抓包里每行一个 cookie: xxx）可能合并成数组、合并成 "; " 字符串，
-// 少数版本只暴露一个 key —— 统一收集所有同名值，避免漏掉 QWHD_SESSION_TOKEN
-function collectHeader(headers, name) {
-  var out = [];
+function getEnv(name, dflt) {
+  try {
+    var a = $argument;
+    if (typeof a === "string") { try { a = JSON.parse(a); } catch (e) {} }
+    if (a && typeof a === "object") {
+      if (Array.isArray(a)) {
+        var map = { notify: 0, debug: 1 };
+        if (map[name] !== undefined && a[map[name]] !== undefined) return String(a[map[name]]);
+      } else if (a[name] !== undefined) {
+        return String(a[name]);
+      } else {
+        for (var k in a) if (String(k).toLowerCase() === name.toLowerCase()) return String(a[k]);
+      }
+    }
+  } catch (e) {}
+  return dflt === undefined ? "" : dflt;
+}
+function on(v, dflt) { return v === "" ? dflt : !(v === "false" || v === "0"); }
+
+/* 大小写不敏感取 header（对齐仓库其他插件写法） */
+function hget(headers, name) {
   if (!headers) return "";
   var want = String(name).toLowerCase();
   for (var k in headers) {
-    if (String(k).toLowerCase() !== want) continue;
-    var v = headers[k];
-    if (Object.prototype.toString.call(v) === "[object Array]") {
-      for (var i = 0; i < v.length; i++) if (v[i]) out.push(String(v[i]));
-    } else if (v != null && String(v)) {
-      out.push(String(v));
+    if (String(k).toLowerCase() === want) {
+      var v = headers[k];
+      if (Object.prototype.toString.call(v) === "[object Array]") return v.join("; ");
+      return v == null ? "" : String(v);
     }
   }
-  // Loon 有时把多个同名 Header 合并成一个字符串，用 \n 分隔
-  var merged = out.join("; ");
-  if (merged.indexOf("\n") >= 0 || merged.indexOf("\r") >= 0) {
-    merged = merged.replace(/\r?\n/g, "; ");
-  }
-  return merged;
+  return "";
 }
 
-function notifyOn() {
-  var a = $argument;
-  if (a && typeof a === "object" && a.notify !== undefined) {
-    return a.notify !== false && a.notify !== "false";
+/* 把若干 cookie 项合并进 map：新值覆盖旧值 */
+function absorb(map, cookieText) {
+  if (!cookieText) return;
+  var parts = String(cookieText).replace(/\r?\n/g, "; ").split(";");
+  for (var i = 0; i < parts.length; i++) {
+    var seg = parts[i];
+    if (!seg) continue;
+    var eq = seg.indexOf("=");
+    if (eq <= 0) continue;
+    var key = seg.substring(0, eq).trim();
+    var val = seg.substring(eq + 1).trim();
+    if (key) map[key] = val;
   }
-  return true;
+}
+function hasKey(text, key) {
+  return new RegExp("(?:^|;\\s*)" + key + "=([^;]*)", "i").test(String(text || ""));
 }
 
 function main() {
   var url = ($request && $request.url) || "";
   if (url.indexOf("wx.10086.cn") === -1) { $done({}); return; }
 
+  var debug = on(getEnv("debug"), false);
+  var notifyOn = on(getEnv("notify"), true);
   var h = ($request && $request.headers) || {};
-  var cookie = collectHeader(h, "Cookie");
-  var keyList = [];
-  for (var kk in h) keyList.push(kk);
-  log("命中 wx.10086.cn 请求: " + url.split("?")[0]);
-  log("Header keys: " + keyList.join(","));
-  log("Cookie 长度=" + cookie.length +
-      " QWHD_SESSION_TOKEN=" + (cookie.indexOf("QWHD_SESSION_TOKEN=") >= 0) +
-      " cmjsSSOCookie=" + (cookie.indexOf("cmjsSSOCookie=") >= 0));
-  if (!cookie) { $done({}); return; }
-  if (cookie.indexOf("QWHD_SESSION_TOKEN=") === -1 &&
-      cookie.indexOf("cmjsSSOCookie=") === -1) {
-    log("未发现登录态 Cookie，跳过（游客请求或 MitM 未生效）");
+
+  // 诊断计数（区分"脚本没跑" vs "跑了但没登录态"）
+  var attempts = Number(read(STORE.attempts) || "0") + 1;
+  write(STORE.attempts, String(attempts));
+  write(STORE.lastUrl, url.split("?")[0]);
+
+  var cookie = hget(h, "Cookie");
+  var referer = hget(h, "Referer");
+  if (debug) {
+    var keys = [];
+    for (var kk in h) keys.push(kk);
+    log("命中=" + attempts + " url=" + url.split("?")[0]);
+    log("Header keys=" + keys.join(","));
+    log("本次 Cookie 长度=" + cookie.length + " 含TOKEN=" + hasKey(cookie, "QWHD_SESSION_TOKEN"));
+  }
+
+  if (!cookie) { if (debug) log("本次请求无 Cookie 头，跳过"); $done({}); return; }
+
+  // 累积合并：已存 + 本次
+  var map = {};
+  absorb(map, read(STORE.cookie));
+  absorb(map, cookie);
+  var merged = [];
+  for (var k in map) merged.push(k + "=" + map[k]);
+  var next = merged.join("; ");
+
+  var old = read(STORE.cookie);
+  var complete = hasKey(next, "QWHD_SESSION_TOKEN") || hasKey(next, "cmjsSSOCookie");
+  if (!complete) {
+    if (debug) log("尚未凑齐关键登录项，继续累积（现有 " + merged.length + " 项）");
+    // 即使没凑齐也先存下来，等后续请求补齐
+    write(STORE.cookie, next);
     $done({}); return;
   }
 
-  var referer = collectHeader(h, "Referer") || "";
-  var oldCookie = "";
-  var oldReferer = "";
-  try {
-    oldCookie = String($persistentStore.read(KEY_COOKIE) || "");
-    oldReferer = String($persistentStore.read(KEY_REFERER) || "");
-  } catch (e) {}
-  var changed = (oldCookie !== cookie) || (referer && oldReferer !== referer);
-
+  var changed = (old !== next) || (referer && read(STORE.referer) !== referer);
   if (changed) {
-    try {
-      $persistentStore.write(cookie, KEY_COOKIE);
-      if (referer) $persistentStore.write(referer, KEY_REFERER);
-      $persistentStore.write(String(Date.now()), KEY_TIME);
-      log("登录态已更新: cookie " + cookie.length + " 字符" + (referer ? "，referer 已保存" : ""));
-      if (notifyOn()) {
-        $notification.post("中国移动签到", "登录态已自动更新 ✓", "之后每天自动签到；Cookie 失效时重新打开一次签到页即可");
-      }
-    } catch (e) {
-      log("写入失败: " + e);
+    write(STORE.cookie, next);
+    if (referer) write(STORE.referer, referer);
+    write(STORE.time, String(Date.now()));
+    log("凭证已更新：Cookie " + merged.length + " 项 / " + next.length + " 字符");
+    if (notifyOn) {
+      $notification.post("中国移动签到", "Cookie 已自动获取 ✓",
+        "共 " + merged.length + " 项已存入本机，后续签到自动使用");
     }
-  } else {
-    log("登录态无变化");
+  } else if (debug) {
+    log("凭证无变化，跳过写入");
   }
   $done({});
 }
 
 try { main(); } catch (e) {
-  console.log(TAG + " 异常: " + e);
-  console.log(TAG + " 堆栈: " + (e.stack || ""));
+  console.log(TAG + " 异常: " + (e && e.message));
   $done({});
 }

@@ -25,6 +25,8 @@ Loon → 配置 → 插件 → 添加，粘贴上面的地址。
 
 结论：脚本**整段原样保存 + 原样发送**所有 Cookie（爸爸贴的 14 行全收），不做裁剪——服务端风控可能校验组合，少带反而翻车。判断是否登录态只看 `QWHD_SESSION_TOKEN` 或 `cmjsSSOCookie` 在不在，游客请求直接放行。
 
+**借鉴仓库其他捕获插件的做法**（1A2X / 小黑盒 / Readify 都是这套）：`http-request` 从请求头截登录态、存 `$persistentStore`、主脚本读取，参数用 `CAPTURE_ENABLE` + `NOTICE` + `DEBUG` 三件套，`[MITM]` 节点放插件末尾。中国移动特殊在 Cookie 被拆成十几行同名 header，Loon 有时只暴露其中一行，所以捕获脚本做了**跨请求累积合并**：每次请求拿到的 cookie 项按 key 合并进已存值（新值覆盖旧值），凑齐关键登录项才算捕获成功——多刷新几次签到页就能攒齐。
+
 ## Cookie 自动捕获（重点）
 
 装好插件后，**打开中国移动 APP，进一次签到页**（就是抓包里 `wx.10086.cn/qwhdhub/qwhdmark/...` 那个页面）。`Cookie自动捕获` 开关默认开着，请求脚本会自动：
@@ -61,12 +63,16 @@ Cookie 失效（抓包里的 `QWHD_SESSION_TOKEN` 带当天时间戳，过期常
 
 ## 获取不到 CK 的排错步骤（重点）
 
-捕获脚本是 `request` 类型，**必须让 wx.10086.cn 的 HTTPS 流量经过 Loon（开启 MitM + 安装 Loon CA 证书）**，否则 `$request.headers` 里根本没有 Cookie，脚本再怎么匹配也拿不到。爸爸既然能导出那份带完整 Header 的 HAR，MitM 这块应该是通的；如果换了网络/重装证书，先确认这一点。
+捕获脚本是 `request` 类型，**必须让 wx.10086.cn 的 HTTPS 流量经过 Loon 的 MitM 解密**，否则 `$request.headers` 里根本没有 Cookie，脚本再怎么匹配也拿不到。本插件已内置 `[MITM] hostname = wx.10086.cn`，不用手动加域名；**前提是手机已安装并信任 Loon 的 CA 证书**（爸爸能导出带完整 Header 的 HAR，说明证书装过；重装 App/换机后要重新装）。
 
 按这个顺序查：
 
 1. **看捕获开关**：`Cookie自动捕获` 必须开；改过开关后重新打开插件页面刷新一次。
-2. **手动查状态**：Loon 首页点「移动CK状态」，通知会告诉你 `CK 已捕获 ✓ / CK 未捕获`、Cookie 字符数/项数、有没有 `QWHD_SESSION_TOKEN` 和 `cmjsSSOCookie`、referer 在不在、捕获时间。
+2. **手动查状态**：Loon 首页点「移动CK状态」，通知会告诉你 `CK 已捕获 ✓ / CK 未捕获`、Cookie 字符数/项数、有没有 `QWHD_SESSION_TOKEN` 和 `cmjsSSOCookie`、referer、捕获时间，以及**脚本命中次数和最后命中的 URL**：
+
+   - `脚本命中=0 次` → 请求脚本根本没跑：检查开关、MitM 证书、插件是否启用、脚本能否下载。
+   - `脚本命中>0 次` 但 `QWHD_SESSION_TOKEN=无` → 请求跑到了但没登录态：确认在**已登录**的中国移动 APP 里打开签到页，或主配置里把 wx.10086.cn 设成 DIRECT/走代理都过 MitM。
+   - 命中次数会累积，排错时可先在 Loon 里清除该脚本的持久化存储再重新试。
 3. **看日志**：打开 Loon 的请求日志，筛「移动捕获」，里面有 `命中 wx.10086.cn 请求`、`Header keys`、`Cookie 长度`、`QWHD_SESSION_TOKEN=true/false`。
    - 完全没有「命中」日志 → 脚本没触发：检查 MitM 域名、开关、脚本能否从 raw 下载（jsDelivr 备用：`https://cdn.jsdelivr.net/gh/Lwn666/loon-plugins@main/cmcc-signin/cmcc-capture.js`）。
    - 有「命中」但 `QWHD_SESSION_TOKEN=false` → 请求本身没带登录态：确认是在**已登录**的中国移动 APP 里打开签到页，不是浏览器游客访问。
