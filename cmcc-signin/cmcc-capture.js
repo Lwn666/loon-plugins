@@ -14,7 +14,8 @@ var STORE = {
   referer: "cmcc_referer",
   time: "cmcc_capture_time",
   attempts: "cmcc_capture_attempts",
-  lastUrl: "cmcc_last_url"
+  lastUrl: "cmcc_last_url",
+  tokenTime: "cmcc_token_time"
 };
 var TAG = "[移动捕获]";
 var KEYS = ["QWHD_SESSION_TOKEN", "cmjsSSOCookie", "cmtokenid"];
@@ -70,6 +71,15 @@ function absorb(map, cookieText) {
     if (key) map[key] = val;
   }
 }
+
+/* 从 QWHD_SESSION_TOKEN 里解析签发时间：YYYYMMDDTHHMMSS */
+function extractTokenTime(cookieText) {
+  var m = String(cookieText || "").match(/QWHD_SESSION_TOKEN=[^;,]*?(\d{8})T(\d{6})/);
+  if (!m) return "";
+  var ds = m[1], ts = m[2];
+  return ds.substring(0,4) + "-" + ds.substring(4,6) + "-" + ds.substring(6,8) + " " +
+         ts.substring(0,2) + ":" + ts.substring(2,4) + ":" + ts.substring(4,6);
+}
 function hasKey(text, key) {
   return new RegExp("(?:^|;\\s*)" + key + "=([^;]*)", "i").test(String(text || ""));
 }
@@ -106,6 +116,10 @@ function main() {
   var merged = [];
   for (var k in map) merged.push(k + "=" + map[k]);
   var next = merged.join("; ");
+
+  // 解析 QWHD_SESSION_TOKEN 内嵌的签发时间（如 365881D20261203T000146076D5873）
+  var ts = extractTokenTime(next);
+  if (ts) write(STORE.tokenTime, ts);
 
   var old = read(STORE.cookie);
   var complete = hasKey(next, "QWHD_SESSION_TOKEN") || hasKey(next, "cmjsSSOCookie");

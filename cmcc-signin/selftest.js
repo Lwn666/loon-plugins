@@ -179,5 +179,16 @@ const counted = captured.store['cmcc_capture_attempts'];
 check('attempt counter written', counted === '1', 'attempts=' + counted);
 check('last url recorded', /qwhdmark/.test(captured.store['cmcc_last_url'] || ''));
 
+
+// ---- CK 有效期：token 内嵌签发时间解析 ----
+check('token time absent when no timestamp', !captured.store['cmcc_token_time']);
+const timeProbe = {
+  url: 'https://wx.10086.cn/qwhdhub/api/mark/mark31/markstatus',
+  headers: { cookie: 'QWHD_SESSION_TOKEN=365881D20261203T000146076D5873; cmjsSSOCookie=x', referer: 'r' }
+};
+const tp = runCapture('token-time', timeProbe, { notify: false }, {});
+check('token time parses YYYYMMDDTHHMMSS', tp.store['cmcc_token_time'] === '2026-12-03 00:01:46',
+  'got=' + tp.store['cmcc_token_time']);
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
