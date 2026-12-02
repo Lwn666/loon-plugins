@@ -160,7 +160,13 @@ if (!cookie) {
   post("/mark31/markstatus", "{}", function (e, res, raw) {
     if (e) { finish("签到失败", "查询状态网络错误：" + errMsg(e)); return; }
     if (!res || res.code !== "SUCCESS") {
-      finish("签到失败", (res && res.msg) ? res.msg + "（" + (res.status || "") + "）" : "状态查询返回：" + brief(raw));
+      var emsg = (res && res.msg) ? String(res.msg) : "";
+      var est = (res && res.status) ? String(res.status) : "";
+      if (/未登录|登录失效|登录过期|token|session|LOGIN|TOKEN|SESSION|NOT_LOGIN/i.test(emsg + " " + est)) {
+        finish("CK 已过期", "请打开中国移动 APP 签到页刷新登录态（打开一次即可，捕获脚本会自动续上）");
+      } else {
+        finish("签到失败", emsg ? emsg + (est ? "（" + est + "）" : "") : "状态查询返回：" + brief(raw));
+      }
       return;
     }
     var d = res.data || {};
