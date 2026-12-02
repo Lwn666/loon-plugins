@@ -1,3 +1,4 @@
+const crypto=require('crypto');
 function hasKeyIn(s) { return /QWHD_SESSION_TOKEN=|cmjsSSOCookie=/.test(s || ''); }
 // 本地桩测试：node selftest.js
 // 模拟 Loon 运行时验证：Cookie 自动捕获、签到+领奖链路、去重、$done 只调用一次
@@ -236,6 +237,35 @@ const kaBad = runKeepAlive({ cookie: 'c', notify: true }, {}, { code: 'FAILED', 
 check('keepalive: fail notifies once', kaBad.notes.length === 1 && /CK 保活失败/.test(kaBad.notes[0]));
 const kaBad2 = runKeepAlive({ cookie: 'c', notify: true }, { cmcc_keepalive_bad: '未登录' }, { code: 'FAILED', msg: '未登录' });
 check('keepalive: repeat fail silent', kaBad2.notes.length === 0);
+
+
+// ---- 长效换票：参数捕获脚本 ----
+const appCapCode = fs.readFileSync(path.join(__dirname, 'cmcc-app-capture.js'), 'utf8');
+function runAppCapture(req, store) {
+  const notes=[];
+  const sb = {
+    $request:req, $argument:{}, console:{log:()=>{}},
+    $persistentStore:{read:k=>store[k],write:(v,k)=>{store[k]=String(v);return true;}},
+    $notification:{post:(t,s,c)=>notes.push(t+':'+c)}, $done:()=>{},
+    $crypto:{aes:{decrypt:(data,opt)=>{
+      const k=Buffer.from(Array.from(opt.key)), iv=Buffer.from(Array.from(opt.iv));
+      const d=crypto.createDecipheriv('aes-128-cbc',k,iv);
+      return Uint8Array.from(Buffer.concat([d.update(Buffer.from(Array.from(data))),d.final()]));
+    }}},
+    Date,Math,JSON,String,Number,Object,Array,Uint8Array,RegExp,unescape,escape,encodeURIComponent,decodeURIComponent,parseInt,isNaN,Error
+  };
+  vm.runInNewContext(appCapCode, sb, {timeout:5000});
+  return {store,notes};
+}
+// 用真实加密 body（x-qen=14）喂捕获脚本
+const realEncBody = fs.readFileSync(path.join(__dirname,'testdata','sample_autologin_body.txt'),'utf8').trim();
+// 若 scratch 不存在则跳过该断言（selftest 独立运行）
+if (fs.existsSync(path.join(__dirname,'testdata','sample_autologin_body.txt'))) {
+  const capStore = {};
+  const capRes = runAppCapture({url:'https://client.app.coc.10086.cn/biz-orange/LN/uamonekeylogin/autoLogin',headers:{'x-qen':'14'},body:realEncBody}, capStore);
+  check('app-capture: params stored', !!(capStore['cmcc_auth_params'] && JSON.parse(capStore['cmcc_auth_params']).xk));
+  check('app-capture: notified', capRes.notes.length===1);
+}
 
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
