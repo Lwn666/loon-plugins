@@ -90,6 +90,15 @@ const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, 
 check('sign-fail: no award calls', c.calls.length === 1);
 check('sign-fail: $done once', c.doneCount === 1);
 
+// ---- 幂等：今日已签到 ----
+const hm = run('have-marked', { cookie: 'c', notify: true }, {
+  code: 'FAILED', msg: '今日已签到过，无法再次签到', status: 'HAVE_MARKED', data: null, success: false
+}, aw, {});
+check('have-marked: friendly title', hm.notes.some(x => x.indexOf('今日已签到') >= 0));
+check('have-marked: no raw JSON', !hm.notes.join('').includes('HAVE_MARKED'));
+check('have-marked: no award calls', hm.calls.length === 1);
+check('have-marked: $done once', hm.doneCount === 1);
+
 
 // ---- 爸爸 2026-12-03 真实请求头（多行 cookie）----
 const realCookies = [
