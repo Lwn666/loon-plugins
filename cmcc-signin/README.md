@@ -59,6 +59,20 @@ Cookie 失效（抓包里的 `QWHD_SESSION_TOKEN` 带当天时间戳，过期常
 | `执行时间` | `0 5 * * *` | 默认每天 00:05 |
 | `推送结果` | 开 | 通知显示签到/领奖/捕获结果 |
 
+## 获取不到 CK 的排错步骤（重点）
+
+捕获脚本是 `request` 类型，**必须让 wx.10086.cn 的 HTTPS 流量经过 Loon（开启 MitM + 安装 Loon CA 证书）**，否则 `$request.headers` 里根本没有 Cookie，脚本再怎么匹配也拿不到。爸爸既然能导出那份带完整 Header 的 HAR，MitM 这块应该是通的；如果换了网络/重装证书，先确认这一点。
+
+按这个顺序查：
+
+1. **看捕获开关**：`Cookie自动捕获` 必须开；改过开关后重新打开插件页面刷新一次。
+2. **手动查状态**：Loon 首页点「移动CK状态」，通知会告诉你 `CK 已捕获 ✓ / CK 未捕获`、Cookie 字符数/项数、有没有 `QWHD_SESSION_TOKEN` 和 `cmjsSSOCookie`、referer 在不在、捕获时间。
+3. **看日志**：打开 Loon 的请求日志，筛「移动捕获」，里面有 `命中 wx.10086.cn 请求`、`Header keys`、`Cookie 长度`、`QWHD_SESSION_TOKEN=true/false`。
+   - 完全没有「命中」日志 → 脚本没触发：检查 MitM 域名、开关、脚本能否从 raw 下载（jsDelivr 备用：`https://cdn.jsdelivr.net/gh/Lwn666/loon-plugins@main/cmcc-signin/cmcc-capture.js`）。
+   - 有「命中」但 `QWHD_SESSION_TOKEN=false` → 请求本身没带登录态：确认是在**已登录**的中国移动 APP 里打开签到页，不是浏览器游客访问。
+   - 两项都 true 但仍提示未捕获 → 把日志反馈回来，小爱继续修。
+4. **兜底**：实在捕获不到，把整段 Cookie 粘到 `Cookie（手动兜底）` 参数里，签到脚本会优先用它。
+
 ## 使用
 
 - 定时：`执行时间` 到点自动跑。

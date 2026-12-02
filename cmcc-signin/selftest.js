@@ -125,5 +125,21 @@ check('real: all 14 cookies kept', (real.store['cmcc_cookie'] || '').split('; ')
 check('real: token referer stored', /token=QWHDSSOD/.test(real.store['cmcc_referer'] || ''));
 check('real: notice + $done once', real.notes.length === 1 && real.log.filter(x => x.startsWith('DONE')).length === 1);
 
+
+// ---- Loon 把多行 Cookie 合并成 \n 分隔的情况 ----
+const newlineReq = {
+  url: 'https://wx.10086.cn/qwhdhub/api/mark/mark31/markstatus',
+  headers: {
+    cookie: 'qwhd_center_router=ly\nQWHD_SESSION_TOKEN=T123\ncmjsSSOCookie=B0913...@js.ac.10086.cn',
+    referer: 'https://wx.10086.cn/qwhdmark?token=QWHDSSOD123'
+  }
+};
+const newline = runCapture('newline-header', newlineReq, { notify: false }, {});
+check('newline: cookies normalized', (newline.store['cmcc_cookie'] || '').indexOf('; QWHD_SESSION_TOKEN=T123') >= 0);
+check('newline: matched', newline.store['cmcc_cookie'] !== undefined);
+
+// ---- 诊断日志 ----
+check('diagnostic log present', captured.log.some(x => x.indexOf('QWHD_SESSION_TOKEN=true') >= 0));
+
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);
