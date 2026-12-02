@@ -33,6 +33,8 @@
 
 [Argument]
 CAPTURE_ENABLE = switch,true,tag=Cookie自动捕获,desc=打开/刷新中国移动 APP 签到页时自动抓取登录 Cookie，需保持开启
+KEEPALIVE_ENABLE = switch,true,tag=CK保活（免开APP）,desc=每20分钟轻量请求一次让30分钟会话令牌持续续期，捕获一次后无需再打开APP
+KEEPALIVE_CRON = input,"*/20 * * * *",tag=保活频率,desc=默认每20分钟，必须小于30分钟
 cookie = input,"",tag=Cookie（手动兜底）,desc=一般留空即可（用自动捕获的）；捕获失效时可在此粘贴整段 Cookie
 referer = input,"",tag=来源页（手动兜底）,desc=一般留空（用自动捕获的 referer，带登录 token）
 auto_award = switch,true,tag=自动领奖,desc=签到后自动领取 taskAwardChance 里的累计签到奖励
@@ -47,6 +49,9 @@ request if ${url} ~= /wx\.10086\.cn/i then script("https://raw.githubusercontent
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动签到", timeout=120, debug=false
 
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动手动签到", img_url="arrow.clockwise", timeout=120, debug=false
+
+# CK 保活：每20分钟发一次 markstatus，滑动续期 30 分钟的会话令牌（不用天天打开 APP）
+cron ${KEEPALIVE_CRON} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-keepalive.js", {${cookie}, ${notify}}) with tag="移动CK保活", timeout=20, enable=${KEEPALIVE_ENABLE}
 
 # CK 排错：首页点一下看捕获状态
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-status.js") with tag="移动CK状态", img_url="doc.text", timeout=20
