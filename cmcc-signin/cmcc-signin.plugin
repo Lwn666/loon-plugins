@@ -1,0 +1,34 @@
+#!name=📱 中国移动签到
+#!desc=中国移动 APP 每日签到（domark）并自动领取累计签到奖励，结果推送通知
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-signin/README.md
+#!category=签到
+#!system=iOS,iPadOS,tvOS,macOS
+#!loon_version=3.5.1(983)
+
+# ============================================================
+# 中国移动 APP 签到（依据 2026-12-03 抓包逆向）
+#
+# 【接口链路】
+#   ① POST https://wx.10086.cn/qwhdhub/api/mark/mark31/domark
+#      Body: {"date":"YYYYMMDD"}
+#      → code=SUCCESS 即已签到；status=PRIZE_NO_CONFIG 属正常（当天已签/无当日奖品）
+#      → data.taskAwardChance 给出可领的累计签到任务 ID
+#   ② POST .../taskAward/<任务ID>  Body: {}  → 领取奖品
+#
+# 【Cookie】
+#   wx.10086.cn 的登录 Cookie 需自行抓取并填入下方 Cookie 参数
+#   抓包里的 QWHD_SESSION_TOKEN 带当天时间戳，失效后重新抓一次替换
+# ============================================================
+
+[Argument]
+cookie = input,"",tag=Cookie,desc=粘贴 wx.10086.cn 的整段 Cookie（需含 QWHD_SESSION_TOKEN 等登录项），切勿外传
+referer = input,"https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000155367&yx=1601062002",tag=来源页,desc=签到页地址，一般无需修改
+auto_award = switch,true,tag=自动领奖,desc=签到后自动领取 taskAwardChance 里的累计签到奖励
+cron_expr = input,"0 5 * * *",tag=执行时间,desc=默认每天 00:05
+notify = switch,true,tag=推送结果
+
+[Script]
+cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动签到", timeout=120, debug=false
+
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动手动签到", img_url="arrow.clockwise", timeout=120, debug=false

@@ -1,0 +1,44 @@
+// 本地桩测试：node selftest.js
+// 模拟 Loon 运行时验证签到+领奖链路、去重、$done 只调用一次
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const code = fs.readFileSync(path.join(__dirname, 'cmcc-signin.js'), 'utf8');
+let failed = 0;
+function check(name, cond, detail) {
+  console.log((cond ? '✓ ' : '✗ ') + name + (detail ? ' — ' + detail : ''));
+  if (!cond) failed++;
+}
+function run(name, arg, domarkResp, awardResp) {
+  const calls = [], notes = [], log = [];
+  const sandbox = {
+    $argument: arg,
+    console: { log: (...a) => log.push(a.join(' ')) },
+    $persistentStore: { read: () => undefined, write: () => true },
+    $notification: { post: (t, s, c) => notes.push(t + ': ' + c) },
+    $httpClient: {
+      post: (o, cb) => {
+        calls.push(o.url);
+        if (o.url.indexOf('/domark') >= 0) cb(null, { status: 200 }, JSON.stringify(domarkResp));
+        else cb(null, { status: 200 }, JSON.stringify(awardResp));
+      }
+    },
+    $done: (...a) => log.push('DONE(' + a.length + ')'),
+    Date, String, JSON, Object, Array
+  };
+  vm.runInNewContext(code, sandbox, { timeout: 3000 });
+  return { calls, notes, log, doneCount: log.filter(x => x.startsWith('DONE')).length };
+}
+const dm = { code: 'SUCCESS', status: 'PRIZE_NO_CONFIG', data: { taskAwardChance: [{ id: '310080' }, { id: '310079' }, { id: '310080' }] } };
+const aw = { code: 'SUCCESS', data: { prizeName: '3签500MB日包' } };
+const a = run('full', { cookie: 'QWHD_SESSION_TOKEN=x', auto_award: true, notify: true }, dm, aw);
+check('full: domark called', a.calls[0].endsWith('/domark'));
+check('full: awards deduped (2 calls)', a.calls.length === 3, 'calls=' + a.calls.length);
+check('full: notice has prize', /3签500MB日包/.test(a.notes.join('')));
+check('full: $done once', a.doneCount === 1);
+const b = run('no-cookie', { auto_award: true }, dm, aw);
+check('no-cookie: no http calls', b.calls.length === 0);
+check('no-cookie: $done once', b.doneCount === 1);
+const c = run('sign-fail', { cookie: 'c' }, { code: 'FAIL', msg: 'not login' }, aw);
+check('sign-fail: no award calls', c.calls.length === 1);
+check('sign-fail: $done once', c.doneCount === 1);
+console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
+process.exit(failed ? 1 : 0);
