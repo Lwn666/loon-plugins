@@ -14,17 +14,22 @@ var TAG = "[移动捕获]";
 
 function log(m) { console.log(TAG + " " + m); }
 
-function hget(headers, name) {
+// Loon 对同名 Header（抓包里每行一个 cookie: xxx）可能合并成数组、合并成 "; " 字符串，
+// 少数版本只暴露一个 key —— 统一收集所有同名值，避免漏掉 QWHD_SESSION_TOKEN
+function collectHeader(headers, name) {
+  var out = [];
   if (!headers) return "";
   var want = String(name).toLowerCase();
   for (var k in headers) {
-    if (String(k).toLowerCase() === want) {
-      var v = headers[k];
-      if (Object.prototype.toString.call(v) === "[object Array]") v = v.join("; ");
-      return v == null ? "" : String(v);
+    if (String(k).toLowerCase() !== want) continue;
+    var v = headers[k];
+    if (Object.prototype.toString.call(v) === "[object Array]") {
+      for (var i = 0; i < v.length; i++) if (v[i]) out.push(String(v[i]));
+    } else if (v != null && String(v)) {
+      out.push(String(v));
     }
   }
-  return "";
+  return out.join("; ");
 }
 
 function notifyOn() {
@@ -39,12 +44,13 @@ function main() {
   var url = ($request && $request.url) || "";
   if (url.indexOf("wx.10086.cn") === -1) { $done({}); return; }
 
-  var cookie = hget(($request && $request.headers) || {}, "Cookie");
+  var h = ($request && $request.headers) || {};
+  var cookie = collectHeader(h, "Cookie");
   if (!cookie) { $done({}); return; }
   if (cookie.indexOf("QWHD_SESSION_TOKEN=") === -1 &&
       cookie.indexOf("cmjsSSOCookie=") === -1) { $done({}); return; }
 
-  var referer = hget(($request && $request.headers) || {}, "Referer") || "";
+  var referer = collectHeader(h, "Referer") || "";
   var oldCookie = "";
   var oldReferer = "";
   try {
