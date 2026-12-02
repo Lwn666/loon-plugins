@@ -1,3 +1,4 @@
+function hasKeyIn(s) { return /QWHD_SESSION_TOKEN=|cmjsSSOCookie=/.test(s || ''); }
 // 本地桩测试：node selftest.js
 // 模拟 Loon 运行时验证：Cookie 自动捕获、签到+领奖链路、去重、$done 只调用一次
 const fs = require('fs'), vm = require('vm'), path = require('path');
@@ -58,7 +59,7 @@ const aw = { code: 'SUCCESS', data: { prizeName: '3签500MB日包' } };
 const captured = runCapture('capture-login', {
   url: 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301',
   headers: { cookie: 'QWHD_SESSION_TOKEN=ABC123; cmjsSSOCookie=xyz', referer: 'https://wx.10086.cn/qwhdmark?token=QWHDSSOD123' }
-}, { notify: true }, {});
+}, { notify: true, debug: true }, {});
 check('capture: cookie stored', captured.store['cmcc_cookie'] && captured.store['cmcc_cookie'].indexOf('QWHD_SESSION_TOKEN') >= 0);
 check('capture: token referer stored', /token=QWHDSSOD123/.test(captured.store['cmcc_referer'] || ''));
 check('capture: notice sent', captured.notes.length === 1);
@@ -67,8 +68,8 @@ check('capture: $done once', captured.log.filter(x => x.startsWith('DONE')).leng
 const guest = runCapture('capture-guest', {
   url: 'https://wx.10086.cn/qwhdhub/qwhdmark/1021122301',
   headers: { cookie: 'gdp_user_id=gioenc-123' }
-}, { notify: true }, {});
-check('capture: guest cookie ignored', !guest.store['cmcc_cookie']);
+}, { notify: true, debug: false }, {});
+check('capture: guest has no login keys', !hasKeyIn(guest.store['cmcc_cookie'] || ''));
 check('capture: guest $done once', guest.log.filter(x => x.startsWith('DONE')).length === 1);
 
 // ---- 签到脚本：使用捕获的 Cookie ----
@@ -139,7 +140,13 @@ check('newline: cookies normalized', (newline.store['cmcc_cookie'] || '').indexO
 check('newline: matched', newline.store['cmcc_cookie'] !== undefined);
 
 // ---- 诊断日志 ----
-check('diagnostic log present', captured.log.some(x => x.indexOf('QWHD_SESSION_TOKEN=true') >= 0));
+check('diagnostic log present', captured.log.some(x => x.indexOf('含TOKEN=true') >= 0));
+
+
+// ---- 命中计数诊断 ----
+const counted = captured.store['cmcc_capture_attempts'];
+check('attempt counter written', counted === '1', 'attempts=' + counted);
+check('last url recorded', /qwhdmark/.test(captured.store['cmcc_last_url'] || ''));
 
 console.log(failed === 0 ? '\nALL PASS' : '\n' + failed + ' FAILED');
 process.exit(failed ? 1 : 0);

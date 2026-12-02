@@ -4,7 +4,10 @@
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-signin/README.md
 #!category=签到
 #!system=iOS,iPadOS,tvOS,macOS
+#!system_version=15
 #!loon_version=3.5.1(983)
+#!tag=签到,移动,工具
+#!type=normal
 
 # ============================================================
 # 中国移动 APP 签到（依据 2026-12-03 抓包逆向）
@@ -35,10 +38,11 @@ referer = input,"",tag=来源页（手动兜底）,desc=一般留空（用自动
 auto_award = switch,true,tag=自动领奖,desc=签到后自动领取 taskAwardChance 里的累计签到奖励
 cron_expr = input,"0 5 * * *",tag=执行时间,desc=默认每天 00:05
 notify = switch,true,tag=推送结果
+debug = switch,false,tag=调试模式,desc=开启后输出详细日志（排查 CK 捕获用）
 
 [Script]
 # Cookie 自动捕获：访问 wx.10086.cn 签到页时截下登录态（只改本地存储，放行请求）
-request if ${url} ~= /^https:\/\/wx\.10086\.cn\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-capture.js", {${notify}}) with tag="移动Cookie捕获", timeout=20, enable=${CAPTURE_ENABLE}
+request if ${url} ~= /wx\.10086\.cn/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-capture.js", {${notify}, ${debug}}) with tag="移动Cookie捕获", timeout=20, enable=${CAPTURE_ENABLE}
 
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动签到", timeout=120, debug=false
 
@@ -46,3 +50,6 @@ generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/
 
 # CK 排错：首页点一下看捕获状态
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-status.js") with tag="移动CK状态", img_url="doc.text", timeout=20
+
+[MITM]
+hostname = wx.10086.cn
