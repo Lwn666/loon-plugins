@@ -29,7 +29,12 @@ function collectHeader(headers, name) {
       out.push(String(v));
     }
   }
-  return out.join("; ");
+  // Loon 有时把多个同名 Header 合并成一个字符串，用 \n 分隔
+  var merged = out.join("; ");
+  if (merged.indexOf("\n") >= 0 || merged.indexOf("\r") >= 0) {
+    merged = merged.replace(/\r?\n/g, "; ");
+  }
+  return merged;
 }
 
 function notifyOn() {
@@ -46,9 +51,19 @@ function main() {
 
   var h = ($request && $request.headers) || {};
   var cookie = collectHeader(h, "Cookie");
+  var keyList = [];
+  for (var kk in h) keyList.push(kk);
+  log("命中 wx.10086.cn 请求: " + url.split("?")[0]);
+  log("Header keys: " + keyList.join(","));
+  log("Cookie 长度=" + cookie.length +
+      " QWHD_SESSION_TOKEN=" + (cookie.indexOf("QWHD_SESSION_TOKEN=") >= 0) +
+      " cmjsSSOCookie=" + (cookie.indexOf("cmjsSSOCookie=") >= 0));
   if (!cookie) { $done({}); return; }
   if (cookie.indexOf("QWHD_SESSION_TOKEN=") === -1 &&
-      cookie.indexOf("cmjsSSOCookie=") === -1) { $done({}); return; }
+      cookie.indexOf("cmjsSSOCookie=") === -1) {
+    log("未发现登录态 Cookie，跳过（游客请求或 MitM 未生效）");
+    $done({}); return;
+  }
 
   var referer = collectHeader(h, "Referer") || "";
   var oldCookie = "";

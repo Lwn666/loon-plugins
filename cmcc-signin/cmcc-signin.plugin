@@ -21,6 +21,11 @@
 #   截下含 QWHD_SESSION_TOKEN / cmjsSSOCookie 的登录态，存到本地。
 #   签到脚本优先读捕获值，Cookie 参数只作为手动兜底。
 #   Cookie 失效后重新打开一次签到页即可自动续上。
+#
+# 【排错】
+#   - 捕获脚本是 http-request 类型，必须让 wx.10086.cn 的 HTTPS 流量经过 Loon（开启 MitM
+#     并安装 Loon CA 证书），否则 $request.headers 里没有 Cookie。
+#   - 从 Loon 首页点「移动CK状态」可查看捕获结果。
 # ============================================================
 
 [Argument]
@@ -38,3 +43,6 @@ request if ${url} ~= /^https:\/\/wx\.10086\.cn\//i then script("https://raw.gith
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动签到", timeout=120, debug=false
 
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${cookie}, ${referer}, ${auto_award}, ${notify}}) with tag="中国移动手动签到", img_url="arrow.clockwise", timeout=120, debug=false
+
+# CK 排错：首页点一下看捕获状态
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-status.js") with tag="移动CK状态", img_url="doc.text", timeout=20
