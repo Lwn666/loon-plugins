@@ -57,11 +57,14 @@ console.log('\n[1] seekai-inject.js');
   const db = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: bytes }, store, {});
   ok('字节数组 body 可解码', typeof db.body === 'string' && db.body.indexOf('__SEEKAI_LOON') > 0);
 
-  const noBody = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: '<div/>' }, store, {});
+  const noBody = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: '<html><div>x</div></html>' }, store, {});
   ok('无 </body> 时追加', typeof noBody.body === 'string' && noBody.body.indexOf('__SEEKAI_LOON') > 0);
 
   const bad = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: '<body/>' }, { seekai_at: 'not-json' }, {});
   ok('坏存储不崩溃且 at 为空', typeof bad.body === 'string' && bad.body.indexOf('"at":""') > 0);
+
+  const garbled = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: '\u0000\u0012\ufffd\ufffd\u0001binarygarbage' }, store, {});
+  eq('乱码/未解压 body 直接放行', garbled, {});
 
   const argD = runInject({ status: 200, headers: { 'Content-Type': 'text/html' }, body: '<body></body>' }, {}, { NOTIFY_ALL: true, DEBUG: true });
   ok('参数透传 notifyAll/debug', /"notifyAll":true/.test(argD.body) && /"debug":true/.test(argD.body));

@@ -70,7 +70,7 @@ seekai-remind.js   cron       ：每晚只读检查，未签到提醒
 
 ## 验证记录（2026-12-04）
 
-- `node test/mock-test.js`：**49 / 49 通过**，覆盖注入（HTML/字节数组/重复注入/JSON 直通）、hook（回执推送、br 剥离、token 捕获与过滤）、页面流程（已签到跳过、签到成功、401→refresh 重试、refresh 失败、人机验证超时、Turnstile 被拒后重试、已签到文案、站点关闭签到、无 sitekey 直接 POST、非目标域名不启动）
+- `node test/mock-test.js`：**50 / 50 通过**，覆盖注入（HTML/字节数组/重复注入/JSON 直通）、hook（回执推送、br 剥离、token 捕获与过滤）、页面流程（已签到跳过、签到成功、401→refresh 重试、refresh 失败、人机验证超时、Turnstile 被拒后重试、已签到文案、站点关闭签到、无 sitekey 直接 POST、非目标域名不启动、未解压乱码 body 直通不破坏页面）
 - 真实站点：`GET /api/status` 返回 `checkin_enabled=true / turnstile_check=true / sitekey=0x4AAAAAAEcpuQE_WXc4ZfG8`，与抓包一致
 - 真实签到：**未验证**（需要在已登录的手机 Safari 上跑；服务端真实发放额度无法在本地伪造）
 
