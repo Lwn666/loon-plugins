@@ -14,7 +14,7 @@
   python3 daily.py --probe    # 只验证 YesCaptcha 能否解出 token（不碰账号）
   python3 daily.py --force    # 已签到也打印状态
 """
-import argparse, base64, json, os, re, socket, sys, time
+import argparse, base64, datetime, json, os, re, socket, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 BASE = 'https://seekai.cc'
@@ -24,15 +24,22 @@ HOME = os.path.expanduser('~')
 DIR = os.path.join(HOME, 'seekai')
 STATE = os.path.join(DIR, 'session.json')
 CRED = os.path.join(DIR, 'cred.json')
-LOG = os.path.join(DIR, 'logs', time.strftime('%Y-%m') + '.log')
+BJ_TZ = datetime.timezone(datetime.timedelta(hours=8))
+LOG = os.path.join(DIR, 'logs', datetime.datetime.now(BJ_TZ).strftime('%Y-%m') + '.log')
 BARK_FILE = os.path.join(DIR, 'bark_key')
+
+
+def bj(fmt="%Y-%m-%d %H:%M:%S"):
+    """北京时间（bb1 是 UTC，推送/日志一律用本地时间）"""
+    return datetime.datetime.now(BJ_TZ).strftime(fmt)
+
 
 UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 '
       '(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1')
 
 
 def log(msg):
-    line = '[%s] %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg)
+    line = '[%s] %s' % (bj(), msg)
     print(line, flush=True)
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
@@ -40,6 +47,20 @@ def log(msg):
             f.write(line + '\n')
     except Exception:
         pass
+
+
+QUOTA_PER_UNIT = 500000  # new-api 默认：500000 额度 = 1 美元
+
+
+def usd(q):
+    """额度换算成美元金额，去掉多余的 0"""
+    try:
+        v = float(q) / QUOTA_PER_UNIT
+    except Exception:
+        return str(q)
+    t = '%.2f' % v
+    t = t.rstrip('0').rstrip('.')
+    return t or '0'
 
 
 def load_json(path, default=None):
@@ -175,7 +196,7 @@ def do_refresh(refresh):
 
 
 def get_status(at):
-    st, j, _ = http('GET', BASE + '/api/user/checkin?month=' + time.strftime('%Y-%m'), headers=site_headers(at))
+    st, j, _ = http('GET', BASE + '/api/user/checkin?month=' + bj('%Y-%m'), headers=site_headers(at))
     return st, j
 
 
@@ -251,21 +272,21 @@ def main():
 
     stats = (j.get('data') or {}).get('stats') or {}
     if stats.get('checked_in_today'):
-        log('今日已签到，本月 %s 次，累计额度 %s' % (stats.get('checkin_count'), stats.get('total_quota')))
+        log('今日已签到，本月 %s 次，累计 $%s' % (stats.get('checkin_count'), usd(stats.get('total_quota'))))
         return 0
 
     code, j = do_checkin(at, None)
     if j.get('success') and j.get('data'):
         q = j['data'].get('quota_awarded')
-        day = time.strftime('%m-%d')
-        log('签到成功 +%s 额度（%s）' % (q, j['data'].get('checkin_date')))
-        bark('SeekAi %s 签到成功' % day, '+%s 额度（%s）' % (q, j['data'].get('checkin_date')))
+        day = bj('%m-%d')
+        log('签到成功 +$%s（%s）' % (usd(q), j['data'].get('checkin_date')))
+        bark('SeekAi %s 签到成功' % day, '+$%s 额度（%s）' % (usd(q), j['data'].get('checkin_date')))
         return 0
     msg = j.get('message') or j.get('code') or ('HTTP %s' % code)
     log('签到失败：%s' % msg)
     if re.search(r'already|已签到|今日已签', str(msg), re.I):
         return 0
-    bark('SeekAi %s 签到失败' % time.strftime('%m-%d'), str(msg)[:120])
+    bark('SeekAi %s 签到失败' % bj('%m-%d'), str(msg)[:120])
     return 5
 
 
@@ -275,7 +296,7 @@ if __name__ == '__main__':
     except Exception as e:
         log('异常：%s' % e)
         try:
-            bark('SeekAi %s 签到异常' % time.strftime('%m-%d'), str(e)[:120])
+            bark('SeekAi %s 签到异常' % bj('%m-%d'), str(e)[:120])
         except Exception:
             pass
         sys.exit(9)
