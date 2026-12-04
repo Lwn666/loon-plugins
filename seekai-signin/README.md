@@ -99,6 +99,18 @@ seekai-remind.js   cron       ：每晚只读检查，未签到提醒
 - 真实站点：`GET /api/status` 返回 `checkin_enabled=true / turnstile_check=true / sitekey=0x4AAAAAAEcpuQE_WXc4ZfG8`，与抓包一致
 - 真实签到：**未验证**（需要在已登录的手机 Safari 上跑；服务端真实发放额度无法在本地伪造）
 
+## 服务器版验证记录（2026-12-04，bb1）
+
+| 项目 | 结果 |
+|---|---|
+| cfsolve 74cab94 解该 sitekey | 6 次全部失败：`interaction required` → `challenge did not complete after the interaction POST`（错误码 600010） |
+| YesCaptcha `TurnstileTaskProxyless` | 3 次全解出：5.2s / 10.4s / 9.3s，token 837～858 字符 |
+| token 是否被服务端接受 | `POST /api/user/login?turnstile=…` 用不存在账号探测，返回「用户名或密码错误」而非「Turnstile token 为空」→ siteverify 通过，`remoteip` 不拦截 |
+| 账号密码登录 | 成功，拿到 access_token + `new_api_refresh` cookie（refresh 轮换正常） |
+| 签到 POST 全链路 | 返回「今日已签到」（当天已签，幂等未重复发放） |
+| Bark | `group=seekai` 实测送达 |
+| 未签到→签到成功分支 | **未验证**：当天已签，等次日 00:05 首跑 |
+
 ## 排障
 
 | 现象 | 处理 |
