@@ -108,6 +108,7 @@ seekai-remind.js   cron       ：每晚只读检查，未签到提醒
 | token 是否被服务端接受 | `POST /api/user/login?turnstile=…` 用不存在账号探测，返回「用户名或密码错误」而非「Turnstile token 为空」→ siteverify 通过，`remoteip` 不拦截 |
 | 账号密码登录 | 成功，拿到 access_token + `new_api_refresh` cookie（refresh 轮换正常） |
 | 签到 POST 全链路 | 返回「今日已签到」（当天已签，幂等未重复发放） |
+| 2026-12-05 00:05 首跑 | 签到成功 +100000000 额度 = **+$200**（按 500000 额度/$1 换算），本月累计 $600 |
 | Bark | `group=seekai` 实测送达 |
 | 未签到→签到成功分支 | **未验证**：当天已签，等次日 00:05 首跑 |
 
