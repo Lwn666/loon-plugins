@@ -16,6 +16,8 @@
     var h = $response.headers || {};
     var ct = String(h['Content-Type'] || h['content-type'] || '').toLowerCase();
     if (ct.indexOf('text/html') < 0) { $done({}); return; }
+    // 兜底：若 br 没被剥离，body 会是乱码，绝不能往里追加脚本破坏页面
+    if (!/<\s*(!doctype|html|head|body)/i.test(body)) { $done({}); return; }
     if (body.indexOf('seekai-loon-injected') >= 0) { $done({}); return; }
 
     var at = '', ts = 0;
