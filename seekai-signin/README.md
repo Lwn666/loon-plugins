@@ -12,7 +12,32 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/seekai-signin/seekai-
 
 Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 
-## 为什么不是纯定时任务
+
+## 两条路线
+
+| 路线 | 位置 | 自动化 | 成本 |
+|---|---|---|---|
+| **服务器定时** | bb1 `~/seekai/daily.py` | 每天 00:05 / 12:05（北京时间）全自动，Bark 推送 | YesCaptcha 25 点/次（≈¥0.025），一天实际 1 次 |
+| Loon 插件 | 本仓库插件 | 打开站点弹验证框，点一次复选框 | 0 |
+
+服务器版优先：站点签到接口由服务端 `TurnstileCheck` 校验，token 一次性，因此定时任务用 **YesCaptcha** 取 token，再用账号密码登录维持自己的会话（与手机会话互不影响）。
+
+```
+~/seekai/daily.py   # 主脚本（refresh → 必要时账号密码登录 → 查状态 → 解人机 → 签到）
+~/seekai/cred.json  # {"username": "...", "password": "..."}  600
+~/seekai/session.json # 会话（refresh cookie 轮换后自动回写）600
+~/seekai/bark_key   # Bark key，600；推送 group=seekai
+~/seekai/logs/YYYY-MM.log
+```
+
+cron（bb1 是 UTC，注释写的是北京时间）：
+
+```
+5 16 * * * flock -n ~/seekai/cron.lock timeout 600 python3 ~/seekai/daily.py  # 北京 00:05
+5 4  * * * flock -n ~/seekai/cron.lock timeout 600 python3 ~/seekai/daily.py  # 北京 12:05
+```
+
+## 为什么 Loon 版不是纯定时任务
 
 签到接口需要 Turnstile token：
 

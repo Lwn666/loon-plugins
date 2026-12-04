@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""SeekAi(seekai.cc) 每日签到 —— 服务器端全自动版本
+
+流程：
+  1. 有本地会话(refresh cookie) → 先 refresh 换 access token
+  2. 没有会话或 refresh 失效 → 账号密码登录（Turnstile token 由 YesCaptcha 提供）
+  3. GET /api/user/checkin?month=YYYY-MM 判断今日状态
+  4. 未签到 → YesCaptcha 取 Turnstile token → POST /api/user/checkin?turnstile=...
+  5. 结果写日志（可选 Bark 推送）
+
+依赖：python3 标准库；~/.yescaptcha_key 存 clientKey
+用法：
+  python3 daily.py            # 正常执行
+  python3 daily.py --probe    # 只验证 YesCaptcha 能否解出 token（不碰账号）
+  python3 daily.py --force    # 已签到也打印状态
+"""
+import argparse, base64, json, os, re, socket, sys, time
+import urllib.error, urllib.parse, urllib.request
+
+BASE = 'https://seekai.cc'
+SITEKEY = '0x4AAAAAAEcpuQE_WXc4ZfG8'
+YC_API = 'https://api.yescaptcha.com'
+HOME = os.path.expanduser('~')
+DIR = os.path.join(HOME, 'seekai')
+STATE = os.path.join(DIR, 'session.json')
+CRED = os.path.join(DIR, 'cred.json')
+LOG = os.path.join(DIR, 'logs', time.strftime('%Y-%m') + '.log')
+BARK_FILE = os.path.join(DIR, 'bark_key')
+
+UA = ('Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 '
+      '(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1')
+
+
+def log(msg):
+    line = '[%s] %s' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg)
+    print(line, flush=True)
+    try:
+        os.makedirs(os.path.dirname(LOG), exist_ok=True)
+        with open(LOG, 'a', encoding='utf-8') as f:
+            f.write(line + '\n')
+    except Exception:
+        pass
+
+
+def load_json(path, default=None):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+    except Exception:
+        return default if default is not None else {}
+
+
+def save_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+
+
+def http(method, url, body=None, headers=None, timeout=40):
+    data = None
+    hdrs = {'accept': 'application/json, text/plain, */*', 'user-agent': UA,
+            'accept-language': 'zh-CN,zh;q=0.9'}
+    if body is not None:
+        data = json.dumps(body).encode()
+        hdrs['content-type'] = 'application/json'
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode('utf-8', 'replace')
+            ck = r.headers.get_all('Set-Cookie') or []
+            status = r.status
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode('utf-8', 'replace')
+        ck = e.headers.get_all('Set-Cookie') or []
+        status = e.code
+    try:
+        j = json.loads(raw)
+    except Exception:
+        j = {'_raw': raw[:300]}
+    return status, j, ck
+
+
+def site_headers(token=None):
+    h = {'origin': BASE, 'referer': BASE + '/profile'}
+    if token:
+        h['authorization'] = 'Bearer ' + token
+    return h
+
+
+def pull_refresh(cookies):
+    for c in cookies or []:
+        m = re.match(r'\s*new_api_refresh=([^;]+)', c)
+        if m:
+            return m.group(1)
+    return None
+
+
+# ---------------- YesCaptcha ----------------
+def yc_key():
+    k = os.environ.get('YESCAPTCHA_KEY', '').strip()
+    if k:
+        return k
+    p = os.path.join(HOME, '.yescaptcha_key')
+    if os.path.exists(p):
+        return open(p).read().strip()
+    raise RuntimeError('缺少 YesCaptcha clientKey（~/.yescaptcha_key 或环境变量 YESCAPTCHA_KEY）')
+
+
+def yc_solve(page_url, sitekey=SITEKEY, key=None, task_type='TurnstileTaskProxyless', budget=150):
+    key = key or yc_key()
+    st, j, _ = http('POST', YC_API + '/createTask', {
+        'clientKey': key,
+        'task': {'type': task_type, 'websiteURL': page_url, 'websiteKey': sitekey},
+    })
+    if j.get('errorId'):
+        raise RuntimeError('createTask 失败 %s %s' % (j.get('errorCode'), j.get('errorDescription')))
+    tid = j.get('taskId')
+    if not tid:
+        raise RuntimeError('createTask 无 taskId: %s' % j)
+    t0 = time.time()
+    while time.time() - t0 < budget:
+        time.sleep(4)
+        st, j, _ = http('POST', YC_API + '/getTaskResult', {'clientKey': key, 'taskId': tid})
+        if j.get('errorId'):
+            raise RuntimeError('getTaskResult 失败 %s %s' % (j.get('errorCode'), j.get('errorDescription')))
+        if j.get('status') == 'ready':
+            sol = j.get('solution') or {}
+            tok = sol.get('token') or sol.get('gRecaptchaResponse')
+            if not tok:
+                raise RuntimeError('ready 但无 token: %s' % sol)
+            return tok, sol.get('userAgent'), time.time() - t0
+    raise RuntimeError('求解超时 %ss' % budget)
+
+
+# ---------------- 站点 ----------------
+def do_login(user, password):
+    tok, ua, cost = yc_solve(BASE + '/sign-in')
+    log('登录人机已解出（%.1fs, token %d 字符）' % (cost, len(tok)))
+    h = site_headers()
+    h['user-agent'] = ua or UA
+    st, j, ck = http('POST', BASE + '/api/user/login?turnstile=' + urllib.parse.quote(tok, safe=''),
+                     {'username': user, 'password': password}, h)
+    if not (j.get('success') and j.get('data', {}).get('access_token')):
+        raise RuntimeError('登录失败 HTTP %s: %s' % (st, json.dumps(j, ensure_ascii=False)[:200]))
+    at = j['data']['access_token']
+    exp = j['data'].get('access_expires_at') or 0
+    refresh = pull_refresh(ck)
+    st2 = load_json(STATE)
+    st2.update({'username': user, 'access_token': at, 'access_exp': exp, 'refresh': refresh,
+                'updated': int(time.time())})
+    save_json(STATE, st2)
+    log('登录成功，refresh cookie %s' % ('已保存' if refresh else '未返回'))
+    return at, refresh
+
+
+def do_refresh(refresh):
+    h = site_headers()
+    h['cookie'] = 'new_api_refresh=' + refresh
+    st, j, ck = http('POST', BASE + '/api/user/auth/refresh', {}, h)
+    if st != 200 or not (j.get('success') and j.get('data', {}).get('access_token')):
+        log('refresh 失败 HTTP %s: %s' % (st, json.dumps(j, ensure_ascii=False)[:160]))
+        return None, None
+    at = j['data']['access_token']
+    exp = j['data'].get('access_expires_at') or 0
+    newr = pull_refresh(ck) or refresh
+    st2 = load_json(STATE)
+    st2.update({'access_token': at, 'access_exp': exp, 'refresh': newr, 'updated': int(time.time())})
+    save_json(STATE, st2)
+    return at, newr
+
+
+def get_status(at):
+    st, j, _ = http('GET', BASE + '/api/user/checkin?month=' + time.strftime('%Y-%m'), headers=site_headers(at))
+    return st, j
+
+
+def do_checkin(at, month_checked):
+    tok, ua, cost = yc_solve(BASE + '/profile')
+    log('签到人机已解出（%.1fs, token %d 字符）' % (cost, len(tok)))
+    h = site_headers(at)
+    h['user-agent'] = ua or UA
+    st, j, _ = http('POST', BASE + '/api/user/checkin?turnstile=' + urllib.parse.quote(tok, safe=''), None, h)
+    return st, j
+
+
+def bark(title, body):
+    key = os.environ.get('BARK_KEY', '').strip()
+    try:
+        if not key and os.path.exists(BARK_FILE):
+            key = open(BARK_FILE).read().strip()
+    except Exception:
+        key = ''
+    if not key:
+        log('未配置 Bark key，跳过推送')
+        return False
+    base = key.rstrip('/') if key.startswith('http') else ('https://api.day.app/' + urllib.parse.quote(key, safe=''))
+    url = '%s/%s/%s?group=seekai&level=timeSensitive' % (
+        base, urllib.parse.quote(title, safe=''), urllib.parse.quote(body, safe=''))
+    try:
+        with urllib.request.urlopen(url, timeout=15) as r:
+            j = json.loads(r.read().decode() or '{}')
+        ok = isinstance(j, dict) and j.get('code') == 200
+        log('Bark 送达' if ok else 'Bark 未确认送达: %s' % j)
+        return ok
+    except Exception as e:
+        log('Bark 推送失败: %s' % e)
+        return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--probe', action='store_true', help='只测试 YesCaptcha')
+    ap.add_argument('--force', action='store_true')
+    ap.add_argument('--task-type', default='TurnstileTaskProxyless')
+    args = ap.parse_args()
+
+    if args.probe:
+        tok, ua, cost = yc_solve(BASE + '/sign-in', key=yc_key(), task_type=args.task_type)
+        log('probe ok %.1fs token=%d ua=%s' % (cost, len(tok), (ua or '')[:40]))
+        return 0
+
+    st = load_json(STATE)
+    at = None
+    if st.get('refresh'):
+        at, _ = do_refresh(st['refresh'])
+    if not at:
+        cred = load_json(CRED)
+        if not (cred.get('username') and cred.get('password')):
+            log('没有可用会话，也没有 %s（需 username/password）' % CRED)
+            return 2
+        at, _ = do_login(cred['username'], cred['password'])
+    if not at:
+        log('无法获得 access token')
+        return 3
+
+    code, j = get_status(at)
+    if code == 401:
+        st = load_json(STATE)
+        if st.get('refresh'):
+            at, _ = do_refresh(st['refresh'])
+            if at:
+                code, j = get_status(at)
+    if code != 200 or not j.get('success'):
+        log('签到状态查询失败 HTTP %s: %s' % (code, json.dumps(j, ensure_ascii=False)[:200]))
+        return 4
+
+    stats = (j.get('data') or {}).get('stats') or {}
+    if stats.get('checked_in_today'):
+        log('今日已签到，本月 %s 次，累计额度 %s' % (stats.get('checkin_count'), stats.get('total_quota')))
+        return 0
+
+    code, j = do_checkin(at, None)
+    if j.get('success') and j.get('data'):
+        q = j['data'].get('quota_awarded')
+        day = time.strftime('%m-%d')
+        log('签到成功 +%s 额度（%s）' % (q, j['data'].get('checkin_date')))
+        bark('SeekAi %s 签到成功' % day, '+%s 额度（%s）' % (q, j['data'].get('checkin_date')))
+        return 0
+    msg = j.get('message') or j.get('code') or ('HTTP %s' % code)
+    log('签到失败：%s' % msg)
+    if re.search(r'already|已签到|今日已签', str(msg), re.I):
+        return 0
+    bark('SeekAi %s 签到失败' % time.strftime('%m-%d'), str(msg)[:120])
+    return 5
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception as e:
+        log('异常：%s' % e)
+        try:
+            bark('SeekAi %s 签到异常' % time.strftime('%m-%d'), str(e)[:120])
+        except Exception:
+            pass
+        sys.exit(9)
