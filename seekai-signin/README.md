@@ -24,6 +24,7 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 
 ```
 ~/seekai/daily.py   # 主脚本（refresh → 必要时账号密码登录 → 查状态 → 解人机 → 签到）
+                    # 解人机：cfsolve 优先（免费，5-6s）→ 失败退 YesCaptcha
 ~/seekai/cred.json  # {"username": "...", "password": "..."}  600
 ~/seekai/session.json # 会话（refresh cookie 轮换后自动回写）600
 ~/seekai/bark_key   # Bark key，600；推送 group=seekai

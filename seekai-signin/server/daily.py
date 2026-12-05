@@ -14,12 +14,14 @@
   python3 daily.py --probe    # 只验证 YesCaptcha 能否解出 token（不碰账号）
   python3 daily.py --force    # 已签到也打印状态
 """
-import argparse, base64, datetime, json, os, re, socket, sys, time
+import argparse, base64, datetime, json, os, re, shutil, socket, subprocess, sys, tempfile, time
 import urllib.error, urllib.parse, urllib.request
 
 BASE = 'https://seekai.cc'
 SITEKEY = '0x4AAAAAAEcpuQE_WXc4ZfG8'
 YC_API = 'https://api.yescaptcha.com'
+CFSOLVE_BIN = '/data/home/build/1a2x-cfsolve/target/release/challenge'
+CFSOLVE_PROFILE = '/data/home/build/1a2x-cfsolve/profiles/safari-26-ios.json'
 HOME = os.path.expanduser('~')
 DIR = os.path.join(HOME, 'seekai')
 STATE = os.path.join(DIR, 'session.json')
@@ -159,9 +161,46 @@ def yc_solve(page_url, sitekey=SITEKEY, key=None, task_type='TurnstileTaskProxyl
 
 
 # ---------------- 站点 ----------------
+def cfsolve(page_url, sitekey=SITEKEY, timeout=150, attempts=2):
+    """cfsolve 解 Turnstile（免费）；对网络超时重试，最终失败返回空串"""
+    if not os.path.exists(CFSOLVE_BIN):
+        log('cfsolve 二进制不存在')
+        return '', 0.0
+    for i in range(attempts):
+        out_dir = tempfile.mkdtemp(prefix='seekai-cfsolve-')
+        t0 = time.time()
+        try:
+            p = subprocess.run([CFSOLVE_BIN, '--page', page_url, out_dir, '--solve',
+                                '--fingerprint', CFSOLVE_PROFILE, '--sitekey', sitekey, '--blank-page'],
+                               capture_output=True, text=True, timeout=timeout)
+        except Exception as e:
+            log('cfsolve 异常: %s' % str(e)[:80])
+            shutil.rmtree(out_dir, ignore_errors=True)
+            continue
+        shutil.rmtree(out_dir, ignore_errors=True)
+        tok = (p.stdout or '').strip()
+        if p.returncode == 0 and len(tok) > 100:
+            log('cfsolve 解出 token（%.1fs, %d 字符）' % (time.time() - t0, len(tok)))
+            return tok, time.time() - t0
+        err = (p.stderr or '').strip().splitlines()
+        log('cfsolve 第 %d 次未解出 rc=%s %.1fs %s' % (i + 1, p.returncode, time.time() - t0, (err[-1][:100] if err else '')))
+        time.sleep(2)
+    return '', 0.0
+
+
+def solve_turnstile(page_url):
+    """cfsolve 优先（免费），失败退 YesCaptcha；返回 (token, ua, 耗时, 来源)"""
+    tok, cost = cfsolve(page_url)
+    if tok:
+        return tok, UA, cost, 'cfsolve'
+    log('改用 YesCaptcha')
+    tok, ua, cost = yc_solve(page_url)
+    return tok, ua, cost, 'yescaptcha'
+
+
 def do_login(user, password):
-    tok, ua, cost = yc_solve(BASE + '/sign-in')
-    log('登录人机已解出（%.1fs, token %d 字符）' % (cost, len(tok)))
+    tok, ua, cost, via = solve_turnstile(BASE + '/sign-in')
+    log('登录人机已解出（%s, %.1fs, token %d 字符）' % (via, cost, len(tok)))
     h = site_headers()
     h['user-agent'] = ua or UA
     st, j, ck = http('POST', BASE + '/api/user/login?turnstile=' + urllib.parse.quote(tok, safe=''),
@@ -201,8 +240,8 @@ def get_status(at):
 
 
 def do_checkin(at, month_checked):
-    tok, ua, cost = yc_solve(BASE + '/profile')
-    log('签到人机已解出（%.1fs, token %d 字符）' % (cost, len(tok)))
+    tok, ua, cost, via = solve_turnstile(BASE + '/profile')
+    log('签到人机已解出（%s, %.1fs, token %d 字符）' % (via, cost, len(tok)))
     h = site_headers(at)
     h['user-agent'] = ua or UA
     st, j, _ = http('POST', BASE + '/api/user/checkin?turnstile=' + urllib.parse.quote(tok, safe=''), None, h)
@@ -241,8 +280,8 @@ def main():
     args = ap.parse_args()
 
     if args.probe:
-        tok, ua, cost = yc_solve(BASE + '/sign-in', key=yc_key(), task_type=args.task_type)
-        log('probe ok %.1fs token=%d ua=%s' % (cost, len(tok), (ua or '')[:40]))
+        tok, ua, cost, via = solve_turnstile(BASE + '/sign-in')
+        log('probe ok via=%s %.1fs token=%d' % (via, cost, len(tok)))
         return 0
 
     st = load_json(STATE)
