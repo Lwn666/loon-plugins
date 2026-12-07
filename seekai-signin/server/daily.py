@@ -51,6 +51,22 @@ def log(msg):
         pass
 
 
+class SiteDown(Exception):
+    """Cloudflare 5xx（源站挂了），不是凭证或人机问题"""
+
+    def __init__(self, status, msg):
+        super().__init__('HTTP %s %s' % (status, msg))
+        self.status = status
+        self.msg = msg
+
+
+def is_5xx(st, j=None):
+    if isinstance(st, int) and st >= 500:
+        return True
+    txt = str((j or {}).get('title') or (j or {}).get('message') or '')
+    return txt.startswith('Error 5')
+
+
 QUOTA_PER_UNIT = 500000  # new-api 默认：500000 额度 = 1 美元
 
 
@@ -206,6 +222,8 @@ def do_login(user, password):
     st, j, ck = http('POST', BASE + '/api/user/login?turnstile=' + urllib.parse.quote(tok, safe=''),
                      {'username': user, 'password': password}, h)
     if not (j.get('success') and j.get('data', {}).get('access_token')):
+        if is_5xx(st, j):
+            raise SiteDown(st, (j.get('title') or j.get('detail') or '')[:80])
         raise RuntimeError('登录失败 HTTP %s: %s' % (st, json.dumps(j, ensure_ascii=False)[:200]))
     at = j['data']['access_token']
     exp = j['data'].get('access_expires_at') or 0
@@ -224,14 +242,14 @@ def do_refresh(refresh):
     st, j, ck = http('POST', BASE + '/api/user/auth/refresh', {}, h)
     if st != 200 or not (j.get('success') and j.get('data', {}).get('access_token')):
         log('refresh 失败 HTTP %s: %s' % (st, json.dumps(j, ensure_ascii=False)[:160]))
-        return None, None
+        return None, None, st
     at = j['data']['access_token']
     exp = j['data'].get('access_expires_at') or 0
     newr = pull_refresh(ck) or refresh
     st2 = load_json(STATE)
     st2.update({'access_token': at, 'access_exp': exp, 'refresh': newr, 'updated': int(time.time())})
     save_json(STATE, st2)
-    return at, newr
+    return at, newr, st
 
 
 def get_status(at):
@@ -246,6 +264,19 @@ def do_checkin(at, month_checked):
     h['user-agent'] = ua or UA
     st, j, _ = http('POST', BASE + '/api/user/checkin?turnstile=' + urllib.parse.quote(tok, safe=''), None, h)
     return st, j
+
+
+def notify_site_down(reason):
+    """源站宕机：每天只推一次，避免重试任务刷屏"""
+    today = bj('%Y-%m-%d')
+    if load_json(STATE).get('site_down_notified') == today:
+        log('站点宕机今日已通知过，静默')
+        return
+    st2 = load_json(STATE)
+    st2['site_down_notified'] = today
+    save_json(STATE, st2)
+    log('站点 5xx 宕机（%s），今日只通知一次' % reason)
+    bark('SeekAi %s 站点宕机' % bj('%m-%d'), '接口返回 5xx，稍后自动重试；恢复后会补签')
 
 
 def bark(title, body):
@@ -287,13 +318,20 @@ def main():
     st = load_json(STATE)
     at = None
     if st.get('refresh'):
-        at, _ = do_refresh(st['refresh'])
+        at, _, rst = do_refresh(st['refresh'])
+        if not at and is_5xx(rst):
+            notify_site_down('refresh HTTP %s' % rst)
+            return 6
     if not at:
         cred = load_json(CRED)
         if not (cred.get('username') and cred.get('password')):
             log('没有可用会话，也没有 %s（需 username/password）' % CRED)
             return 2
-        at, _ = do_login(cred['username'], cred['password'])
+        try:
+            at, _ = do_login(cred['username'], cred['password'])
+        except SiteDown as e:
+            notify_site_down(str(e))
+            return 6
     if not at:
         log('无法获得 access token')
         return 3
@@ -302,7 +340,7 @@ def main():
     if code == 401:
         st = load_json(STATE)
         if st.get('refresh'):
-            at, _ = do_refresh(st['refresh'])
+            at, _, _rst = do_refresh(st['refresh'])
             if at:
                 code, j = get_status(at)
     if code != 200 or not j.get('success'):

@@ -35,8 +35,13 @@ cron（bb1 是 UTC，注释写的是北京时间）：
 
 ```
 5 16 * * * flock -n ~/seekai/cron.lock timeout 600 python3 ~/seekai/daily.py  # 北京 00:05
-5 4  * * * flock -n ~/seekai/cron.lock timeout 600 python3 ~/seekai/daily.py  # 北京 12:05
+35 16 * * * …  # 北京 00:35 补签（站点 5xx 时才有事可做）
+5 17 * * * …   # 北京 01:05 补签
+5 18 * * * …   # 北京 02:05 补签
+5 4  * * * …   # 北京 12:05
 ```
+
+站点返回 5xx 时脚本直接判「源站宕机」：不尝试登录（不浪费人机求解），每天只推一条通知，后续补签任务静默重试。
 
 ## 为什么 Loon 版不是纯定时任务
 
