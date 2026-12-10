@@ -1,0 +1,43 @@
+#!name=什么值得买 每日签到
+#!desc=什么值得买（SMZDM）每日自动签到。打开 App 自动捕获 Cookie，无需手动填写；每天定时签到并推送结果，支持多账号与手动触发。
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/smzdm-signin/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/smzdm.png
+#!system=iOS,iPadOS,macOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=签到,什么值得买,SMZDM
+#!type=normal
+
+# ============================================================
+# 什么值得买 每日签到
+#
+# 【凭证】装好后打开一次「什么值得买」App（App 内任意页面都会请求
+#        user-api.smzdm.com），Cookie 自动捕获，无需手动填写。
+#        自动捕获失效时可用「手动Cookie」兜底。
+#
+# 【接口】GET zhiyou.smzdm.com/user/checkin/jsonp_checkin
+#        实测只校验 Cookie 中的 sess，不需要 App 端 sign（2026-12-10 抓包核验）
+#
+# 【使用】默认每天 08:10 自动签到；也可在 Loon 首页点「手动签到」立即执行。
+# ============================================================
+
+[Argument]
+auto_cookie=switch,true,tag=自动捕获Cookie,desc=打开什么值得买App时自动更新Cookie
+cookie=input,"",tag=手动Cookie(可选),desc=抓包 Cookie 整段粘贴，或只填 sess 的值；多账号换行分隔
+cron_expr=input,"10 8 * * *",tag=签到时间,desc=默认每天 08:10，可改成任意 cron 表达式
+force=switch,false,tag=忽略本机记录,desc=开启后即使本机记过今日已签也会再请求一次
+debug=switch,false,tag=调试日志,desc=输出详细日志
+
+[Script]
+# 凭证捕获：打开什么值得买 App / 网页时自动截获 Cookie
+request if ${url} ~= /^https?:\/\/(www|user-api|zhiyou)\.smzdm\.com\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-capture.js") with tag="什么值得买 Cookie", timeout=10, enable=${auto_cookie}
+
+# 定时签到
+cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-signin.js", {${cookie}, ${force}, ${debug}}) with tag="什么值得买 签到", timeout=90, enable=true, debug=${debug}
+
+# 手动触发（Loon 首页点一下即跑）
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-signin.js", {${cookie}, ${force}, ${debug}}) with tag="什么值得买 手动签到", img_url="checkmark.circle", timeout=90, enable=true, debug=${debug}
+
+[MITM]
+hostname = www.smzdm.com, user-api.smzdm.com, zhiyou.smzdm.com
