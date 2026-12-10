@@ -85,6 +85,20 @@ const text = (n) => (n ? n.s + " " + n.b : "");
   const n5 = await waitNotes(1, 3000);
   check("提示未找到 Cookie", /未找到 Cookie/.test(text(n5)), text(n5));
 
+  // ---- 7. Cookie 使用天数 ----
+  console.log("\n[7] 通知里显示 Cookie 已用天数");
+  const d10 = new Date(Date.now() - 10 * 86400000);
+  const p2 = (n) => ("0" + n).slice(-2);
+  const uid = (cookieArg.match(/smzdm_id=(\d+)/) || [])[1] || "1234567890";
+  H.store["smzdm_ck_since"] = "id:" + uid + "|" + d10.getFullYear() + "-" + p2(d10.getMonth() + 1) + "-" + p2(d10.getDate());
+  H.store["smzdm_cookie"] = cookieArg;
+  H.store["smzdm_last_sign"] = "";
+  global.$argument = null;
+  H.runScript(path.join(DIR, "smzdm-signin.js"));
+  const n7 = await waitNotes(1, 25000);
+  console.log("     通知：" + JSON.stringify(n7));
+  check("显示「Cookie 已用 10 天」", /Cookie 已用 10 天/.test(text(n7)), text(n7));
+
   // ---- 6. $argument 各种形态解析 ----
   console.log("\n[6] getArg：Loon 参数形态兼容");
   const src = fs.readFileSync(path.join(DIR, "smzdm-signin.js"), "utf8").replace(/\nmain\(\);\s*$/, "\n");

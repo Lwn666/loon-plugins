@@ -28,6 +28,44 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-si
 | 忽略本机记录 | 关 | 本机记过今日已签也强制再请求一次 |
 | 调试日志 | 关 | 输出详细日志 |
 
+## 通知示例
+
+```
+什么值得买
+今日已签到 · 1/1
+
+账号 1234567890
+✅ 今日已签到 · 连续 1 天
+碎银 25 · 经验 33 · 补签卡 5
+今日已领 0 积分 · 再签 2 天可领 0 积分
+Cookie 已用 10 天
+```
+
+签到失败时（多账号会逐个列出，标题显示 `1/2 成功 · 1 个需处理`）：
+
+```
+账号 1234567890
+❌ Cookie 已失效（请先登录）
+这套 Cookie 用了 96 天后失效
+打开一次「什么值得买」App 会自动刷新
+```
+
+## Cookie（sess）有效期
+
+**协议侧读不出来，只能实测**，依据：
+
+- `sess` 是 98 字节不透明密文（base64 后 137 字符），里面没有可读的签发/过期时间。
+- 签到响应不下发 `Set-Cookie: sess=...`（只续 `device_id` / `smzdm_id` / `__ckguid`，Max-Age 均为 1 年），说明会话寿命由服务端策略决定，客户端无法推算也不能主动续期。
+- 换出口 IP 实测仍可用（经 NAS 代理走另一条出口），**不绑 IP**。
+- 失效判据：接口返回 302 跳登录，或 `error_code` 非 0 且提示「请先登录」。
+
+所以插件在用两件事替你把这个问题量化：
+
+1. `smzdm-capture.js` 记录这套 Cookie 的首次捕获日期（换新 `sess` 会重置）；
+2. 每次通知附带「Cookie 已用 N 天」，失效那次会直接写「用了 N 天后失效」。
+
+跑一段时间就能拿到你自己的真实寿命数据，不用猜。
+
 ## 原理
 
 - **凭证**：Cookie 中的 `sess`。抓包核验（2026-12-10）：只带 `sess` 一个键就能通过鉴权，不需要 `smzdm_id`、`token`、`sk`、`sign` 等其余字段。
@@ -38,10 +76,10 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-si
 
 ## 验证记录（2026-12-10）
 
-本地用 Loon 垫片（`selftest-harness.js` 模拟 `$persistentStore` / `$httpClient` / `$notification`）跑真实接口，16 项全过：
+本地用 Loon 垫片（`selftest-harness.js` 模拟 `$persistentStore` / `$httpClient` / `$notification`）跑真实接口，24 项全过：
 
 - 捕获脚本：写入 `smzdm_cookie`、含 `sess=`、首次通知、同账号去重、内容不变不重复通知、非目标域名跳过。
-- 签到脚本：真实接口返回 `error_code 0` 并正确解析出连续天数/碎银/经验/补签卡；写入当日记录；二次执行命中本机记录跳过；坏 sess 明确报 `签到失败：请先登录` 且汇总显示 `1/2`；无 Cookie 时提示先打开 App。
+- 签到脚本：Cookie 使用天数（模拟 10 天前捕获 → 通知显示「Cookie 已用 10 天」）；真实接口返回 `error_code 0` 并正确解析出连续天数/碎银/经验/补签卡；写入当日记录；二次执行命中本机记录跳过；坏 sess 明确报 `签到失败：请先登录` 且汇总显示 `1/2`；无 Cookie 时提示先打开 App。
 
 ```
 cd smzdm-signin && SMZDM_COOKIE='sess=...' node selftest.js

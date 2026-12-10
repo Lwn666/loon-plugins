@@ -5,10 +5,7 @@
  * 鉴权：Cookie 中的 sess（无需 App 端 sign 计算；实测 2026-12-10）
  * 凭证：由 smzdm-capture.js 在打开 App / 网页时自动捕获，也可手动填写
  *
- * 参数（[Argument]）：
- *   cookie      手动 Cookie（可选，自动捕获失效时兜底）
- *   force       已签到也强制再请求一次（默认关）
- *   debug       输出详细日志
+ * 参数（[Argument]）：cookie / force / debug
  */
 
 var STORE_KEY = "smzdm_cookie";
@@ -28,10 +25,10 @@ function log(msg) {
 }
 function notify(title, subtitle, body) {
   try { $notification.post(title, subtitle, body); } catch (e) {}
-  log(subtitle + " | " + String(body).replace(/\n/g, " / "));
+  log(subtitle + " | " + String(body).replace(/\n+/g, " / "));
 }
 
-// ---------- 参数（Loon $argument：对象 {cookie, force, debug} 或位置数组） ----------
+// ---------- 参数（Loon $argument：对象 / 数字下标 / 位置数组 / 查询串） ----------
 function getArg(name) {
   var arg;
   try { arg = typeof $argument === "undefined" ? null : $argument; } catch (e) { arg = null; }
@@ -77,9 +74,21 @@ function todayStr() {
   var p = function (n) { return (n < 10 ? "0" : "") + n; };
   return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate());
 }
+function nowHM() {
+  var d = new Date();
+  var p = function (n) { return (n < 10 ? "0" : "") + n; };
+  return p(d.getHours()) + ":" + p(d.getMinutes());
+}
 
 function stripTags(html) {
   return String(html || "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+}
+// 「今日已领0积分，再签到2天可领0积分」→「今日已领 0 积分 · 再签 2 天可领 0 积分」
+function formatSlogan(slogan) {
+  var s = stripTags(slogan);
+  if (!s) return "";
+  s = s.replace(/(\d+)\s*(积分|天)/g, " $1 $2").replace(/\s+/g, " ").trim().replace(/再签到/g, "再签");
+  return s.replace(/[，,]\s*/g, " · ");
 }
 
 function accountKey(cookie) {
@@ -105,9 +114,23 @@ function loadAccounts() {
   return list;
 }
 
+// 这套 Cookie 已经用了几天（smzdm-capture.js 首次捕获时记的日期）
+function ckAgeDays(cookie) {
+  var map = {};
+  String(readStore("smzdm_ck_since")).split("\n").forEach(function (line) {
+    var p = line.trim().split("|");
+    if (p.length === 2 && p[0]) map[p[0]] = p[1];
+  });
+  var since = map[accountKey(cookie)];
+  if (!since) return 0;
+  var t = new Date(since + "T00:00:00").getTime();
+  if (isNaN(t)) return 0;
+  return Math.max(0, Math.floor((Date.now() - t) / 86400000));
+}
+
 function accountLabel(cookie) {
   var uid = getCookieItem(cookie, "smzdm_id");
-  return uid ? "账号 " + uid : "账号 " + (getCookieItem(cookie, "sess").slice(0, 6) + "…");
+  return uid || ("sess:" + getCookieItem(cookie, "sess").slice(0, 6) + "…");
 }
 
 function parseBody(body) {
@@ -129,11 +152,10 @@ function errMsg(j) {
 
 function signOne(cookie, force, cb) {
   var uid = getCookieItem(cookie, "smzdm_id");
-  var last = readStore(LAST_KEY);
   var stamp = todayStr() + "|" + (uid || getCookieItem(cookie, "sess").slice(0, 8));
-  if (!force && last.indexOf(stamp) === 0) {
-    // 今天已经签过（本机记录），不重复请求
-    cb({ ok: true, skipped: true, msg: "今日已签到（本机已记录）" });
+
+  if (!force && readStore(LAST_KEY).indexOf(stamp) === 0) {
+    cb({ ok: true, skipped: true });
     return;
   }
 
@@ -146,63 +168,128 @@ function signOne(cookie, force, cb) {
       "Cookie": cookie
     }
   }, function (err, resp, body) {
-    if (err) { cb({ ok: false, msg: "网络错误：" + err }); return; }
+    if (err) { cb({ ok: false, reason: "network", detail: String(err) }); return; }
     var code = resp && resp.status;
-    if (code === 302 || code === 301) { cb({ ok: false, msg: "Cookie 已失效（" + code + " 跳登录）" }); return; }
+    if (code === 301 || code === 302) { cb({ ok: false, reason: "expired", detail: "HTTP " + code }); return; }
+
     var j = parseBody(body);
     if (!j) {
-      cb({ ok: false, msg: "响应非 JSON（HTTP " + code + "）：" + String(body || "").slice(0, 60) });
+      cb({ ok: false, reason: "bad_response", detail: "HTTP " + code + " · " + String(body || "").slice(0, 40) });
       return;
     }
     if (String(j.error_code) !== "0") {
-      cb({ ok: false, msg: "签到失败：" + errMsg(j) });
+      var msg = errMsg(j);
+      cb({ ok: false, reason: /登录|login/i.test(msg) ? "expired" : "api", detail: msg });
       return;
     }
     var d = j.data || {};
-    var slogan = stripTags(d.slogan);
-    // 只按文案判断「今日已签」，避免新增签到得 0 分被误判
-    var already = /今日已(领|签)/.test(slogan);
-    var lines = [];
-    if (already) {
-      lines.push("今日已签到");
-    } else {
-      lines.push("+" + d.add_point + " 积分（签到成功）");
-    }
-    lines.push("连续 " + d.checkin_num + " 天");
-    lines.push("碎银 " + d.gold + " · 经验 " + d.exp);
-    if (d.cards && d.cards !== "0") lines.push("补签卡 " + d.cards);
-    if (slogan) lines.push(slogan);
+    var slogan = formatSlogan(d.slogan);
     writeStore(LAST_KEY, stamp); // 已签也记录，避免当天重复请求
-    cb({ ok: true, already: already, msg: lines.join("\n") });
+    cb({
+      ok: true,
+      already: /今日已(领|签)/.test(stripTags(d.slogan)),
+      point: Number(d.add_point || 0),
+      days: d.checkin_num,
+      gold: d.gold,
+      exp: d.exp,
+      cards: d.cards,
+      slogan: slogan
+    });
   });
+}
+
+// ---------- 输出排版 ----------
+function accountBlock(r) {
+  var head = "账号 " + r.label;
+  var lines = [head];
+
+  if (!r.ok) {
+    if (r.reason === "expired") {
+      lines.push("❌ Cookie 已失效" + (r.detail && r.detail.indexOf("HTTP ") !== 0 ? "（" + r.detail + "）" : ""));
+      if (r.age >= 1) lines.push("这套 Cookie 用了 " + r.age + " 天后失效");
+      lines.push("打开一次「什么值得买」App 会自动刷新");
+    } else if (r.reason === "network") {
+      lines.push("❌ 网络错误");
+      lines.push(r.detail);
+    } else {
+      lines.push("❌ 签到失败");
+      lines.push(r.detail);
+    }
+    return lines.join("\n");
+  }
+
+  if (r.skipped) {
+    lines.push("✅ 今日已签到 · 本机已记录");
+    return lines.join("\n");
+  }
+
+  var st = r.already ? "✅ 今日已签到" : "✅ 签到成功 " + (r.point > 0 ? "+" + r.point + " 积分" : "+0 积分");
+  lines.push(st + (r.days ? " · 连续 " + r.days + " 天" : ""));
+
+  var stats = [];
+  if (r.gold !== undefined && r.gold !== "") stats.push("碎银 " + r.gold);
+  if (r.exp !== undefined && r.exp !== "") stats.push("经验 " + r.exp);
+  if (r.cards && r.cards !== "0") stats.push("补签卡 " + r.cards);
+  if (stats.length) lines.push(stats.join(" · "));
+  if (r.slogan) lines.push(r.slogan);
+  if (r.age >= 1) lines.push("Cookie 已用 " + r.age + " 天");
+
+  return lines.join("\n");
+}
+
+function summarize(results) {
+  var total = results.length;
+  var okList = results.filter(function (r) { return r.ok; });
+  var failList = results.filter(function (r) { return !r.ok; });
+  var gained = results.reduce(function (s, r) { return s + (r.ok && !r.already && !r.skipped ? r.point : 0); }, 0);
+  var anyNew = results.some(function (r) { return r.ok && !r.already && !r.skipped; });
+
+  var subtitle;
+  if (failList.length) {
+    subtitle = okList.length + "/" + total + " 成功 · " + failList.length + " 个需处理";
+  } else if (anyNew) {
+    subtitle = "签到成功" + (gained > 0 ? " +" + gained + " 积分" : "") + " · " + total + "/" + total;
+  } else {
+    subtitle = "今日已签到 · " + total + "/" + total;
+  }
+
+  var body = results.map(accountBlock).join("\n\n");
+  var detail = failList.length ? failList.map(function (r) { return r.label + " " + (r.reason === "expired" ? "Cookie失效" : "失败"); }).join("，") : "";
+  log("汇总 " + subtitle.replace(/ · /g, " | ") + " @ " + nowHM() + (detail ? " | " + detail : "") + (total > 1 ? " | 多账号已逐个处理" : ""));
+  return { subtitle: subtitle, body: body };
 }
 
 function main() {
   var force = isOn(getArg("force"));
   var accounts = loadAccounts();
+
   if (!accounts.length) {
-    notify("什么值得买", "未找到 Cookie", "请先打开一次「什么值得买」App（或网页）完成自动捕获，\n或在本插件参数里手动填写 Cookie。");
+    notify("什么值得买", "未找到 Cookie", "请先打开一次「什么值得买」App（任意页面）完成捕获，\n或在插件参数「手动Cookie」里填写。");
     return;
   }
-  log("共 " + accounts.length + " 个账号，开始签到" + (force ? "（强制）" : ""));
+  log("开始签到 · " + accounts.length + " 个账号 · " + nowHM() + (force ? " · 强制" : ""));
 
   var results = [];
   var i = 0;
   var next = function () {
     if (i >= accounts.length) {
-      var okCount = results.filter(function (r) { return r.ok; }).length;
-      var detail = results.map(function (r) {
-        return r.label + (r.ok ? " ✅" : " ❌") + "\n" + r.msg;
-      }).join("\n\n");
-      notify("什么值得买", okCount + "/" + results.length + " 个账号签到" + (okCount === results.length ? "成功" : "完成（含失败）"), detail);
+      var out = summarize(results);
+      notify("什么值得买", out.subtitle, out.body);
       return;
     }
     var cookie = accounts[i];
     var label = accountLabel(cookie);
+    var age = ckAgeDays(cookie);
     signOne(cookie, force, function (r) {
       r.label = label;
+      r.age = age;
       results.push(r);
-      log(label + " → " + (r.ok ? "OK" : "FAIL") + " " + r.msg.replace(/\n/g, " / "));
+      if (r.ok) {
+        log("✅ " + label + " " + (r.skipped ? "本机已记录" : (r.already ? "今日已签到" : "签到成功")) +
+          (r.days && !r.skipped ? " · 连续 " + r.days + " 天 · 碎银 " + r.gold + " · 经验 " + r.exp : ""));
+      } else {
+        log("❌ " + label + " " + r.reason + " · " + r.detail);
+      }
       i++;
       setTimeout(next, 1200); // 账号之间稍作间隔
     });

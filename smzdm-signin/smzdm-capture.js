@@ -53,6 +53,22 @@ function main() {
 
   if (out !== saved) {
     writeStore(STORE_KEY, out);
+    // 记录这套 Cookie 的启用日期（换了新 sess 就重置），用于回答「CK 有效期多久」
+    var sinceKey = "smzdm_ck_since";
+    var since = {};
+    String(readStore(sinceKey)).split("\n").forEach(function (line) {
+      var p = line.trim().split("|");
+      if (p.length === 2 && p[0]) since[p[0]] = p[1];
+    });
+    var today = new Date();
+    var stamp = today.getFullYear() + "-" + ("0" + (today.getMonth() + 1)).slice(-2) + "-" + ("0" + today.getDate()).slice(-2);
+    var keep = {};
+    next.forEach(function (s) {
+      var k = keyOf(s);
+      keep[k] = (k === mine) ? stamp : (since[k] || stamp);
+    });
+    writeStore(sinceKey, Object.keys(keep).map(function (k) { return k + "|" + keep[k]; }).join("\n"));
+
     console.log("[什么值得买] Cookie 已更新，账号 " + (uid || "(无 id)") + "，共 " + next.length + " 个");
     try {
       $notification.post("什么值得买", "Cookie 已自动获取 ✓",
