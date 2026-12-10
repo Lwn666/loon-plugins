@@ -1,0 +1,6 @@
+# 运行时凭据（实际在 /data/home/.1a2x/，绝不能复制进仓库）
+creds
+bark_key
+cookies.lwp
+*.log
+__pycache__/

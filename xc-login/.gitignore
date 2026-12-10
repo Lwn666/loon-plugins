@@ -1,0 +1,7 @@
+# 运行时凭据
+config.env
+rt.txt
+bark_key
+signin.log
+node_modules/
+__pycache__/
