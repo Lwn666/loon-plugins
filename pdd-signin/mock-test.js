@@ -201,7 +201,7 @@ const LIGHT_END = { success: true, result: { code: 0, data: { status: 0, allSucc
     await sleep(60);
     const urls = h.calls.map((c) => pathOf(c.url));
     check("index → manual_sign → index", urls.join(",") === "/proxy/api/api/brand-burberry/bybt_point/index,/proxy/api/api/brand-burberry/bybt_point/manual_sign,/proxy/api/api/brand-burberry/bybt_point/index", urls.join(","));
-    check("通知打卡成功", h.notes.some((n) => /拼多多打卡成功/.test(noteText(n))), h.notes.map(noteText).join(" || "));
+    check("通知打卡成功", h.notes.some((n) => /打卡成功/.test(noteText(n))), h.notes.map(noteText).join(" || "));
     check("通知含积分变化", h.notes.some((n) => /500 → 520/.test(noteText(n))), h.notes.map(noteText).join(" || "));
     check("LIGHT_ENABLE=false 不点亮", !urls.some((u) => /brand-sega/.test(u)));
     check("写入 lastResult=signed", JSON.parse(h.store[STATE_KEY]).lastResult === "signed");
@@ -264,7 +264,9 @@ const LIGHT_END = { success: true, result: { code: 0, data: { status: 0, allSucc
     await sleep(120);
     const urls = h.calls.map((c) => pathOf(c.url));
     check("调用 start_task / end_task", urls.some((u) => /start_task/.test(u)) && urls.some((u) => /end_task/.test(u)), urls.join(","));
-    check("通知点亮成功", h.notes.some((n) => /消费券点亮成功/.test(noteText(n))), h.notes.map(noteText).join(" || "));
+    check("通知合并为一条", h.notes.length === 1, h.notes.map(noteText).join(" || "));
+    check("通知点亮成功", h.notes.some((n) => /点亮成功/.test(noteText(n))), h.notes.map(noteText).join(" || "));
+    check("通知含打卡段", h.notes.some((n) => /今日已打卡/.test(noteText(n))), h.notes.map(noteText).join(" || "));
     check("通知含点亮进度", h.notes.some((n) => /2\/3/.test(noteText(n))), h.notes.map(noteText).join(" || "));
   }
 
