@@ -2,6 +2,7 @@
 #!desc=解密 OMG 心跳乐园韵味摄影（微信小程序）付费视频，旁路提取完整视频合成片段 URL。AES-128-CBC（key=7749174464527483）已实测验证。
 #!author=Minis
 #!homepage=https://github.com/Lwn666/loon-plugins/tree/main/paywall
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/paywall.png
 #!system=iOS
 #!system_version=15
 #!loon_version=3.5.1(983)

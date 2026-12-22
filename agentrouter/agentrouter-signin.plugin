@@ -2,7 +2,7 @@
 #!desc=agentrouter.org 中转站每日自动签到（登录即签到，每日领 $25 额度），8-12 点随机时间执行，支持多账号，主域名失败自动切备用域名 ps.air-outer.com，结果推送通知。
 #!author=Minis
 #!homepage=https://github.com/Lwn666/loon-plugins/tree/main/agentrouter
-#!icon=https://agentrouter.org/favicon.ico
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/agentrouter.png
 #!category=Sign
 #!loon_version=3.5.1(983)
 

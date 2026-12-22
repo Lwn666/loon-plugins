@@ -2,7 +2,7 @@
 #!desc=小黑盒每日自动签到+每日任务（分享帖子/游戏详情/游戏评价）。自动捕获 Cookie，无需手动填。支持多账号，每天 08:00 自动执行。
 #!author=Minis
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/xiaoheihe-signin/README.md
-#!icon=https://imgheybox.max-c.com/oa/2023/04/18/b8ce300a159da1e08ffb1eeb9f63402f.png
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/xiaoheihe.png
 #!system=iOS,iPadOS,tvOS,macOS
 #!system_version=15
 #!loon_version=3.5.1(983)
