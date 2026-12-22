@@ -1,0 +1,66 @@
+#!name=Readify 圣诞活动
+#!desc=Readify 圣诞活动自动抽奖 + 彩球兑换（优先圣诞大礼包）。打开App自动捕获token 定时静默执行并推送结果
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/readify-christmas/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/readify.png
+#!category=Sign
+#!system=iOS,iPadOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=签到,阅读,工具
+#!type=normal
+
+# ============================================================
+# Readify 圣诞活动 christmas-2026：自动抽奖 + 彩球兑换（优先大礼包）
+#
+# 【接口】readifyapp.voiceclub.cn（认证是请求头，不是 Cookie）
+#   总览：GET  /api/campaigns/christmas/overview
+#   抽奖：POST /api/campaigns/christmas/draws
+#         body {"requestId":"<uuid>","count":1|10}（≥10 硬币十连，否则单抽）
+#   兑换：POST /api/campaigns/christmas/exchanges
+#         body {"requestId","skuCode","quantity","optionCode"?}
+#         skuCode: HD_7D / CLONE_2 / THREE_COLOR_CHOICE / CHRISTMAS_BUNDLE
+#   认证头：x-token（JWT）+ x-user-id + x-device-id（与 readify-signin 共用）
+#
+# 【流程】查总览 → 硬币全部抽掉 → 刷新总览 → 按优先级兑换 → 一条推送。
+#   登录 +1 硬币由 App 打开时自动到账（autoReward），本插件不刷听书任务。
+#
+# 【兑换优先级】默认「优先大礼包」：
+#   抽奖期内且大礼包未兑 → 保留四色各 1 个给大礼包：
+#     1) 四色齐 → 立即兑 CHRISTMAS_BUNDLE（150天HD+10克隆位+20导出+徽章）
+#     2) 绿蓝红各有 ≥2 → 兑 THREE_COLOR_CHOICE（留 1 套给大礼包）
+#     3) 多余绿 → HD_7D；多余蓝 → CLONE_2
+#   大礼包已兑 / 兑奖缓冲期 / 关闭优先 → 不再保留，按 三色自选 → 绿 → 蓝 清空。
+#
+# 【安全】抽奖/兑换是状态变更请求：POST 不自动重试；网络错误标记
+#        「结果未知」并只读回查对账，不重复提交。
+#
+# 【凭证】打开 Readify App 任意页面自动截获 x-token 等并存入本机。
+#        收到「🔑 凭证失效」重新打开一次 App 即可。
+#
+# 【使用】装好插件后打开一次 App 完成凭证捕获；默认每 4 小时检查一次，
+#        有硬币就抽、能兑就兑，没事静默不推送；Loon 首页可手动触发。
+# ============================================================
+
+[Argument]
+DRAW_ENABLE=switch,true,tag=自动抽奖,desc=有圣诞硬币就自动抽奖（≥10 十连）
+EXCHANGE_ENABLE=switch,true,tag=自动兑换,desc=彩球自动兑换奖励
+GRAND_FIRST=switch,true,tag=优先大礼包,desc=四色各留1个给大礼包 多余彩球才换小奖
+THREE_COLOR_OPTION=input,"HD_90D",tag=三色兑换选项,desc=绿蓝红三色换 HD_90D（90天HD）或 AI_EXPORT_10（导出10本）
+CRONEXP=input,"0 */4 * * *",tag=执行时间,desc=默认每4小时检查一次 可自行更改
+CAPTURE_ENABLE=switch,true,tag=凭证自动捕获,desc=打开App时自动更新token
+NOTICE=switch,true,tag=推送通知,desc=有抽奖/兑换/异常时推送 无操作静默
+DEBUG=switch,false,tag=调试模式,desc=输出详细日志
+
+[Script]
+# 凭证捕获：打开 Readify App 任意页面自动截获 x-token / x-user-id / x-device-id
+request if ${url} ~= /^https:\/\/(readifyapp\.voiceclub\.cn|app\.readifyai\.com)\/.+/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/readify-signin/readify-capture.js", {${DEBUG}, ${NOTICE}}) with tag="Readify凭证捕获", timeout=20, requires_body=true, enable=${CAPTURE_ENABLE}
+
+# 定时执行（自动抽奖 + 兑换）
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/readify-christmas/readify-christmas.js", {${DRAW_ENABLE}, ${EXCHANGE_ENABLE}, ${GRAND_FIRST}, ${THREE_COLOR_OPTION}, ${DEBUG}, ${NOTICE}}) with tag="Readify圣诞活动", timeout=90, enable=true, debug=${DEBUG}
+
+# 手动触发（Loon 首页点一下即跑）
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/readify-christmas/readify-christmas.js", {${DRAW_ENABLE}, ${EXCHANGE_ENABLE}, ${GRAND_FIRST}, ${THREE_COLOR_OPTION}, ${DEBUG}, ${NOTICE}}) with tag="Readify圣诞立即执行", img_url="gift", timeout=90, enable=true, debug=${DEBUG}
+
+[MITM]
+hostname = readifyapp.voiceclub.cn, app.readifyai.com
