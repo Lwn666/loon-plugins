@@ -1,0 +1,27 @@
+#!name=中国移动 App 净化
+#!desc=去除中国移动 App 开屏广告、首页弹窗与悬浮广告、推荐区块，精简底部导航与我的页，清除红点角标、推送、Toast 与搜索热词
+#!author=TG@ZenMoFiShi（Loon 适配 Lwn666）
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-ad-clean/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc-ad-clean.png
+#!category=AdBlock
+#!system=iOS,iPadOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=去广告,中国移动,净化
+#!type=normal
+
+# 适配自 QX 片段：https://raw.githubusercontent.com/ZenmoFeiShi/Qx/main/cmcc-ad-clean.snippet
+# 接口响应为 AES 加密 + 自定义签名（r-token），脚本需解密→清洗→重新加密并重算签名，所以必须走 response 脚本。
+
+[Rewrite]
+# 开屏初始化接口直接拒绝
+request if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/DN\/init\/startInit(\?|$)/ then reject(404)
+# 占位图 / 占位页
+request if ${url} ~= /^https:\/\/res\.app\.coc\.10086\.cn\/zmfs\/blank\.png(\?|$)/ then reject_img(200)
+request if ${url} ~= /^https:\/\/res\.app\.coc\.10086\.cn\/zmfs\/blank\.html(\?|$)/ then reject(200)
+
+[Script]
+response if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/(DN\/init\/getNavigation|DN\/bottomNavigationService\/getNavigationInfo|DN\/homePage\/getTopAreaList|DN\/multipleInterfaces\/aggregationData|DN\/myPageNew\/getMyPageNew|DN\/mypage\/getMyPageWaterFall|SHS\/codeTable\/getHomeCodeTableList|SHS\/codeTable\/getPointConfiqUration|DH\/toast\/august\/getToast|DH\/message_query\/index\/getLatestPushMsg|DH\/msg\/ph\/unReadTotal|DN\/searchWord\/getSearchWordInfo)(\?|$)/ then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-ad-clean/cmcc-ad-clean.js") with tag="中国移动净化", timeout=15, requires_body=true
+
+[MITM]
+hostname = client.app.coc.10086.cn, res.app.coc.10086.cn
