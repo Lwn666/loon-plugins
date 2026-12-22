@@ -1,0 +1,67 @@
+#!name=中国移动签到（自动获取CK）
+#!desc=中国移动 App 每日自动签到并领取累计签到奖励。打开中国移动 App 签到页自动捕获登录凭证 无需手填
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-signin/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc.png
+#!category=Sign
+#!system=iOS,iPadOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=签到,中国移动,工具
+#!type=normal
+
+# ============================================================
+# 中国移动签到（自动获取 CK）—— Loon 适配版
+#
+# 移植自 ZenmoFeiShi/Qx cmcc_sign.js v1.0.0（2026-12-23）
+#   上游：https://github.com/ZenmoFeiShi/Qx/blob/main/cmcc_sign.js
+# 适配内容：QX 专有 API 全部替换为 Loon API，逻辑保持与上游一致。
+#
+# 【凭证】装好后打开一次「中国移动」App → 我的 → 签到有礼，
+#        进入签到页即可自动捕获（wx.10086.cn / client.app.coc.10086.cn）。
+#        支持 H5 会话、App 会话（JSESSIONID）、JWT 与自动登录模板，
+#        之后可自动刷新，无需反复打开 App。
+#
+# 【接口】https://wx.10086.cn/qwhdhub/api/mark/mark31/
+#   查询状态：POST markstatus
+#   签到：    POST domark   body {"date":"YYYYMMDD"}
+#   领奖：    POST taskAward/<任务ID>
+#
+# 【使用】默认每天 08:05 自动执行（沿用上游时间）；
+#        也可在 Loon 首页点「中国移动手动签到」立即执行。
+# ============================================================
+
+[Argument]
+CAPTURE_ENABLE=switch,true,tag=自动捕获CK,desc=打开中国移动App签到页时自动更新登录凭证
+NOTICE=switch,true,tag=推送通知,desc=关闭后只写日志不推送通知
+AWARD_ENABLE=switch,true,tag=自动领奖,desc=签到后自动领取可领的累计签到奖励
+DEBUG=switch,false,tag=调试模式,desc=输出请求与响应详情到Loon控制台
+CRONEXP=input,"5 8 * * *",tag=执行时间,desc=默认每天08:05执行 可自行更改
+
+[Script]
+# 活动接口 Cookie 捕获（请求头）
+request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdhub\/api\/mark\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动活动CK捕获", timeout=15, enable=${CAPTURE_ENABLE}
+
+# 活动页响应 Cookie 捕获（响应头）
+response if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdhub\/qwhdmark\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动活动页CK捕获", timeout=15, enable=${CAPTURE_ENABLE}
+
+# App 登录请求体捕获（token / jwt / 基础参数）
+request if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动App登录捕获", timeout=15, requires_body=true, enable=${CAPTURE_ENABLE}
+
+# App 登录响应体捕获（jwt）
+response if ${url} ~= /^https:\/\/wx\.10086\.cn\/qwhdsso\/appTokenLogin/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动登录响应捕获", timeout=15, requires_body=true, enable=${CAPTURE_ENABLE}
+
+# 自动登录模板请求体捕获（加密）
+request if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/LN\/.+autoLogin/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动自动登录模板捕获", timeout=15, requires_body=true, enable=${CAPTURE_ENABLE}
+
+# 自动登录响应体捕获（新的 App 会话）
+response if ${url} ~= /^https:\/\/client\.app\.coc\.10086\.cn\/biz-orange\/LN\/.+autoLogin/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="移动自动登录响应捕获", timeout=15, requires_body=true, enable=${CAPTURE_ENABLE}
+
+# 定时签到 + 领奖
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="中国移动自动签到", timeout=120, enable=true, debug=${DEBUG}
+
+# 手动触发（Loon 首页点一下即跑）
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-signin.js", {${NOTICE}, ${DEBUG}, ${AWARD_ENABLE}}) with tag="中国移动手动签到", img_url="checkmark.seal", timeout=120, enable=true, debug=${DEBUG}
+
+[MITM]
+hostname = wx.10086.cn, client.app.coc.10086.cn
