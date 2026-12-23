@@ -2,7 +2,7 @@
 
 中国移动 App 每日自动签到（`domark`）并自动领取累计签到奖励。**打开中国移动 App 签到页自动捕获登录凭证，不用手填**；每天定时执行并推送结果。
 
-移植自 [ZenmoFeiShi/Qx](https://github.com/ZenmoFeiShi/Qx) 的 `cmcc_sign.js` v1.0.0（2026-12-23），逻辑与上游保持一致，仅把 Quantumult X 专有 API 换成 Loon API。
+移植自 [ZenmoFeiShi/Qx](https://github.com/ZenmoFeiShi/Qx) 的 `cmcc_sign.js` v1.0.1（2026-12-23），逻辑与上游保持一致，仅把 Quantumult X 专有 API 换成 Loon API。
 
 ## 安装
 
@@ -41,9 +41,15 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-sign
 | 签到 | `POST domark` | body `{"date":"YYYYMMDD"}`；`code=SUCCESS` 或 `status=HAVE_MARKED` 视为成功 |
 | 领奖 | `POST taskAward/<任务ID>` | 逐个领取 `taskAwardChance` 中的奖励，间隔 1.2 秒 |
 
+执行顺序（v1.0.1 起，降低 CK 被风控概率）：
+
+1. **优先用上次保存的活动 CK**（`h5Cookie` + `referer`）直接查签到状态并签到，不先刷新 CK。
+2. 今天**已签到**或**签到成功** → 不刷新 CK，直接领取累计奖励。
+3. 只有状态查询失败 / 签到失败（CK 失效）时才刷新 CK 并重试；接口响应带 `Set-Cookie` 时同步轮换活动会话。
+
 凭证链路（与上游一致）：
 
-- **H5 会话**：`QWHD_SESSION_TOKEN`（从 `qwhdhub/api/mark/` 请求头或 `qwhdmark/` 响应头 Set-Cookie 捕获），20 分钟内直接复用。
+- **H5 会话**：`QWHD_SESSION_TOKEN`（从 `qwhdhub/api/mark/` 请求头或 `qwhdmark/` 响应头 Set-Cookie 捕获），已保存的直接复用，不再按 20 分钟过期强制刷新。
 - **App 会话 / JWT**：`qwhdsso/appTokenLogin` 请求体的 `token`（`JSESSIONID=...`）、`jwtToken` 与基础参数（省份/城市/userCheckId 等）。
 - **自动登录模板**：`biz-orange/LN/.../autoLogin` 请求体（AES 加密的 `xk`/`tel` 模板）与响应体（新 `JSESSIONID`），用于在 App 会话失效时自动换新 CK。
 - H5 会话失效时依次尝试 JWT 登录 → App 会话登录 → 用模板自动换票，全失败才报错。
@@ -88,7 +94,7 @@ https://raw.githubusercontent.com/Lwn666/loon-plugins/main/cmcc-signin/cmcc-sign
 node mock-test.js
 ```
 
-本地桩测试（不联网、不发真实请求）：覆盖 6 条捕获规则（含 AES 加密的自动登录模板与响应解密）、未获取 CK、已签到、签到成功、领奖开关、H5 会话失效后走登录页→登录→活动页刷新、参数四种形态、非 JSON 响应反向对照。
+本地桩测试（不联网、不发真实请求）：62 项断言全过，覆盖 6 条捕获规则（含 AES 加密的自动登录模板与响应解密）、未获取 CK、已签到、签到成功、领奖开关、已存 CK 直接复用不刷新、CK 失效后走登录页→登录→活动页刷新重试、接口响应 Set-Cookie 轮换会话、domark 失败但复查已签、参数四种形态、非 JSON 响应反向对照。
 
 ## 已知问题
 

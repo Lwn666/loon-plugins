@@ -4,8 +4,9 @@
  *
  * 覆盖：6 条捕获规则（活动请求头 / 活动响应头 / App 登录请求体 / App 登录响应体 /
  *       自动登录模板请求体 AES / 自动登录响应体 AES）、cron 未捕获 CK、已签到、
- *       签到成功 + 领奖、AWARD_ENABLE 关闭、H5 会话失效走登录页刷新、参数形态、
- *       NOTICE 关闭、DEBUG 日志、非 JSON 响应反向对照。
+ *       签到成功 + 领奖、AWARD_ENABLE 关闭、已存 CK 直接复用不刷新、CK 失效后走
+ *       登录页刷新重试、接口响应 Set-Cookie 轮换会话、domark 失败但复查已签、
+ *       参数形态、NOTICE 关闭、DEBUG 日志、非 JSON 响应反向对照。
  */
 const fs = require("fs");
 const vm = require("vm");
@@ -314,29 +315,96 @@ function seed(extra) {
     check("通知可领奖励：无", h.notes.some((n) => /可领奖励：无/.test(noteText(n))), h.notes.map(noteText).join(" || "));
   }
 
-  // ---------- 11. H5 会话过期 → 登录页刷新 ----------
-  console.log("\n[11] H5 会话过期 → 登录页刷新");
+  // ---------- 11. 已存活动 CK 直接复用（不刷新） ----------
+  console.log("\n[11] 已存活动 CK 直接复用（即使 h5At 较早也不强制刷新）");
   {
     const today = todayStr();
     const h = baseCtx({
       store: seed({ h5At: Date.now() - 30 * 60 * 1000 }),
       argument: { NOTICE: "true", DEBUG: "false", AWARD_ENABLE: "false" },
       router: makeRouter({
-        "GET /qwhdsso/login": { status: 200, raw: '<script>var loginPath = "/appTokenLogin?sid=sid-1";</script>' },
-        "POST /qwhdsso/appTokenLogin": { status: 200, body: { code: "SUCCESS", data: { jwt: "jwt-fresh", url: "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000132551&from=login" } } },
-        "GET /qwhdhub/qwhdmark/1021122301": { status: 200, headers: { "Set-Cookie": "QWHD_SESSION_TOKEN=tok-fresh; Path=/; HttpOnly" }, raw: "<html>ok</html>" },
+        "GET /qwhdsso/login": { status: 500, raw: "should not be called" },
         "POST /qwhdhub/api/mark/mark31/markstatus": { status: 200, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "1" }], userinfo: { accumulateTimes: 5 }, taskAwardChance: [] } } },
       }),
     });
     run(h.ctx);
-    await sleep(120);
+    await sleep(80);
     const urls = h.calls.map((c) => c.m + " " + pathOf(c.url));
-    check("走 login→appTokenLogin→活动页→markstatus", urls.join(",") === "GET /qwhdsso/login,POST /qwhdsso/appTokenLogin,GET /qwhdhub/qwhdmark/1021122301,POST /qwhdhub/api/mark/mark31/markstatus", urls.join(","));
+    check("只调 markstatus 不刷新 CK", urls.join(",") === "POST /qwhdhub/api/mark/mark31/markstatus", urls.join(","));
+    check("h5Token 保持原值", JSON.parse(h.store[STORE_KEY]).h5Token === "tok-cached");
+    check("通知今日已签到", h.notes.some((n) => /今日已签到（累计 5 天）/.test(noteText(n))), h.notes.map(noteText).join(" || "));
+  }
+
+  // ---------- 11b. 活动 CK 失效 → 刷新 CK 后重试 ----------
+  console.log("\n[11b] 活动 CK 失效 → 刷新 CK 后重试");
+  {
+    const today = todayStr();
+    const h = baseCtx({
+      store: seed(),
+      argument: { NOTICE: "true", DEBUG: "false", AWARD_ENABLE: "false" },
+      router: makeRouter({
+        "POST /qwhdhub/api/mark/mark31/markstatus": [
+          { status: 200, body: { code: "FAIL", msg: "会话失效" } },
+          { status: 200, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "1" }], userinfo: { accumulateTimes: 5 }, taskAwardChance: [] } } },
+        ],
+        "GET /qwhdsso/login": { status: 200, raw: '<script>var loginPath = "/appTokenLogin?sid=sid-1";</script>' },
+        "POST /qwhdsso/appTokenLogin": { status: 200, body: { code: "SUCCESS", data: { jwt: "jwt-fresh", url: "https://wx.10086.cn/qwhdhub/qwhdmark/1021122301?channelId=P00000132551&from=login" } } },
+        "GET /qwhdhub/qwhdmark/1021122301": { status: 200, headers: { "Set-Cookie": "QWHD_SESSION_TOKEN=tok-fresh; Path=/; HttpOnly" }, raw: "<html>ok</html>" },
+      }),
+    });
+    run(h.ctx);
+    await sleep(150);
+    const urls = h.calls.map((c) => c.m + " " + pathOf(c.url));
+    check("markstatus 失败 → login→appTokenLogin→活动页→markstatus", urls.join(",") === "POST /qwhdhub/api/mark/mark31/markstatus,GET /qwhdsso/login,POST /qwhdsso/appTokenLogin,GET /qwhdhub/qwhdmark/1021122301,POST /qwhdhub/api/mark/mark31/markstatus", urls.join(","));
     const st = JSON.parse(h.store[STORE_KEY]);
     check("写入新 h5Token", st.h5Token === "tok-fresh", st.h5Token);
     check("写入新 jwt", st.jwt === "jwt-fresh", st.jwt);
     check("更新 h5Cookie", /QWHD_SESSION_TOKEN=tok-fresh/.test(st.h5Cookie || ""), st.h5Cookie);
+    check("日志提示刷新 CK", h.logs.some((l) => /现有 CK 失效，刷新 CK 后重试/.test(l)), h.logs.join(" | "));
     check("通知今日已签到", h.notes.some((n) => /今日已签到（累计 5 天）/.test(noteText(n))), h.notes.map(noteText).join(" || "));
+  }
+
+  // ---------- 11c. 接口响应 Set-Cookie 轮换会话 ----------
+  console.log("\n[11c] markstatus 响应 Set-Cookie 轮换活动会话");
+  {
+    const today = todayStr();
+    const h = baseCtx({
+      store: seed(),
+      argument: { NOTICE: "true", DEBUG: "false", AWARD_ENABLE: "false" },
+      router: makeRouter({
+        "POST /qwhdhub/api/mark/mark31/markstatus": { status: 200, headers: { "Set-Cookie": "QWHD_SESSION_TOKEN=tok-rot; Path=/; HttpOnly" }, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "1" }], userinfo: { accumulateTimes: 6 }, taskAwardChance: [] } } },
+      }),
+    });
+    run(h.ctx);
+    await sleep(80);
+    const st = JSON.parse(h.store[STORE_KEY]);
+    check("更新 h5Token", st.h5Token === "tok-rot", st.h5Token);
+    check("更新 h5Cookie", /QWHD_SESSION_TOKEN=tok-rot/.test(st.h5Cookie || ""), st.h5Cookie);
+    check("不触发刷新", h.calls.length === 1, h.calls.length);
+  }
+
+  // ---------- 11d. domark 失败但复查已签 → 视为已签到 ----------
+  console.log("\n[11d] domark 返回失败但复查已签 → 视为已签到");
+  {
+    const today = todayStr();
+    const h = baseCtx({
+      store: seed(),
+      argument: { NOTICE: "true", DEBUG: "false", AWARD_ENABLE: "false" },
+      router: makeRouter({
+        "POST /qwhdhub/api/mark/mark31/markstatus": [
+          { status: 200, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "0" }], userinfo: { accumulateTimes: 3 }, taskAwardChance: [] } } },
+          { status: 200, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "1" }], userinfo: { accumulateTimes: 4 }, taskAwardChance: [] } } },
+          { status: 200, body: { code: "SUCCESS", data: { markstatus: [{ date: today, status: "1" }], userinfo: { accumulateTimes: 4 }, taskAwardChance: [] } } },
+        ],
+        "POST /qwhdhub/api/mark/mark31/domark": { status: 200, body: { code: "FAIL", msg: "重复签到" } },
+      }),
+    });
+    run(h.ctx);
+    await sleep(120);
+    const urls = h.calls.map((c) => pathOf(c.url));
+    check("domark 后复查 markstatus", urls.filter((u) => /markstatus/.test(u)).length === 3, urls.join(","));
+    check("不刷新 CK", !h.calls.some((c) => /qwhdsso|qwhdmark/.test(c.url)), urls.join(","));
+    check("通知今日已签到（累计 4 天）", h.notes.some((n) => /今日已签到（累计 4 天）/.test(noteText(n))), h.notes.map(noteText).join(" || "));
   }
 
   // ---------- 12. 参数形态 / NOTICE / DEBUG ----------

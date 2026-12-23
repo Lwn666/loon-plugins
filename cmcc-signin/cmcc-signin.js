@@ -1,11 +1,11 @@
-// Loon 适配版 —— 基于 ZenmoFeiShi/Qx cmcc_sign.js v1.0.0 (2026-12-23)
+// Loon 适配版 —— 基于 ZenmoFeiShi/Qx cmcc_sign.js v1.0.1 (2026-12-23)
 // 适配改动：QX 的 prefs/notify/task.fetch 改为 Loon 的 persistentStore/notification/httpClient；
 //          响应体/请求体归一化；header 数组值合并；新增插件参数 NOTICE / DEBUG / AWARD_ENABLE。
 // 上游：https://github.com/ZenmoFeiShi/Qx/blob/main/cmcc_sign.js
 /*
 @Name：中国移动签到
 @Author：TG@ZenMoFeiShi（Loon 适配：Lwn666）
-@Version：1.0.0-loon.1
+@Version：1.0.1-loon.1
 @Upstream：https://raw.githubusercontent.com/ZenmoFeiShi/Qx/refs/heads/main/cmcc_sign.js
 [Script] 见同目录 cmcc-signin.plugin（Loon Script v2 语法）
 [MITM] hostname = wx.10086.cn, client.app.coc.10086.cn
@@ -811,54 +811,132 @@ async function cmccMarkApi(st, session, path, body) {
     var json = null;
     try { json = JSON.parse(res.body || ""); } catch (e) {}
     if (!json) throw new Error("接口返回无法解析");
+    var map = cmccCookieMap(cmccHeader(res.headers, "set-cookie"));
+    if (map.QWHD_SESSION_TOKEN) {
+        var parts = [];
+        if (map.qwhd_center_router) parts.push("qwhd_center_router=" + map.qwhd_center_router);
+        if (map.yx) parts.push("yx=" + map.yx);
+        parts.push("QWHD_SESSION_TOKEN=" + map.QWHD_SESSION_TOKEN);
+        st.h5Cookie = parts.join("; ");
+        st.h5Token = map.QWHD_SESSION_TOKEN;
+        st.h5At = Date.now();
+        cmccSave(st);
+        if (session) session.cookie = st.h5Cookie;
+    }
     return json;
+}
+
+function cmccStoredSession(st) {
+    if (st && st.h5Cookie && st.referer) return { cookie: st.h5Cookie, referer: st.referer };
+    return null;
+}
+
+function cmccSignedToday(data, today) {
+    var list = data && Array.isArray(data.markstatus) ? data.markstatus : [];
+    for (var i = 0; i < list.length; i++) {
+        if (String(list[i].date) === today && (String(list[i].status) === "1" || String(list[i].status) === "2")) return true;
+    }
+    return false;
+}
+
+function cmccMarkOk(mark) {
+    return !!mark && (mark.code === "SUCCESS" || mark.status === "HAVE_MARKED" || /已签/.test(String(mark.msg || "")));
+}
+
+function cmccMarkError(mark) {
+    if (!mark) return "无返回";
+    return ((mark.code || "") + " " + (mark.status || "") + " " + (mark.msg || "")).trim() || "无返回";
+}
+
+async function cmccSafeMark(st, session, path, body) {
+    try {
+        return await cmccMarkApi(st, session, path, body);
+    } catch (e) {
+        var msg = cmccError(e);
+        return { code: /HTTP (401|403)/.test(msg) ? "__AUTH__" : "__ERR__", msg: msg };
+    }
 }
 
 async function cmccTask() {
     var st = cmccLoad();
     cmccEnsureBase(st);
     cmccLog("参数 · 通知" + (CMCC_NOTICE ? "开" : "关") + " · 领奖" + (CMCC_AWARD_ENABLE ? "开" : "关") + " · 调试" + (CMCC_DEBUG ? "开" : "关"));
-    if (!st.jwt && !st.appToken && !st.tpl) {
+    if (!cmccStoredSession(st) && !st.jwt && !st.appToken && !st.tpl) {
         cmccNotify("尚未获取 CK", "请打开中国移动 App → 我的 → 签到有礼，进入签到页一次后自动获取");
         return;
     }
     var today = cmccToday();
-    var session = await cmccEstablish(st, false);
-    var status = await cmccMarkApi(st, session, "mark31/markstatus", {});
-    if (!status || status.code !== "SUCCESS") {
-        session = await cmccEstablish(st, true);
-        status = await cmccMarkApi(st, session, "mark31/markstatus", {});
-    }
-    if (!status || status.code !== "SUCCESS") {
-        throw new Error("查询签到状态失败：" + ((status && ((status.code || "") + " " + (status.msg || ""))) || "无返回"));
-    }
-    var data = status.data || {};
-    var list = Array.isArray(data.markstatus) ? data.markstatus : [];
-    var item = null;
-    for (var i = 0; i < list.length; i++) {
-        if (String(list[i].date) === today) { item = list[i]; break; }
-    }
-    var signed = !!item && (String(item.status) === "1" || String(item.status) === "2");
-    var acc = data.userinfo && data.userinfo.accumulateTimes != null ? data.userinfo.accumulateTimes : "?";
     var lines = [];
-    if (signed) {
+    var session = cmccStoredSession(st);
+    var refreshed = false;
+
+    async function refresh() {
+        refreshed = true;
+        session = await cmccEstablish(st, true);
+        return session;
+    }
+
+    async function status() {
+        if (!session) await refresh();
+        return await cmccSafeMark(st, session, "mark31/markstatus", {});
+    }
+
+    function accOf(d) {
+        return d && d.userinfo && d.userinfo.accumulateTimes != null ? d.userinfo.accumulateTimes : "?";
+    }
+
+    var stResp = await status();
+    if (stResp && stResp.code === "__ERR__") throw new Error("查询签到状态失败：" + cmccMarkError(stResp));
+    if (!stResp || stResp.code !== "SUCCESS") {
+        if (!refreshed) {
+            cmccLog("现有 CK 失效，刷新 CK 后重试");
+            await refresh();
+            stResp = await status();
+        }
+        if (!stResp || stResp.code !== "SUCCESS") throw new Error("查询签到状态失败：" + cmccMarkError(stResp));
+    }
+    var data = stResp.data || {};
+    var acc = accOf(data);
+    if (cmccSignedToday(data, today)) {
         lines.push("今日已签到（累计 " + acc + " 天）");
     } else {
-        var mark = await cmccMarkApi(st, session, "mark31/domark", { date: today });
-        var mcode = mark && mark.code;
-        var mmsg = (mark && mark.msg) || "";
-        var mstatus = (mark && mark.status) || "";
-        if (!(mcode === "SUCCESS" || mstatus === "HAVE_MARKED" || /已签/.test(mmsg))) {
-            throw new Error("签到失败：" + (mcode || "") + " " + (mstatus || "") + " " + mmsg);
+        var mark = await cmccSafeMark(st, session, "mark31/domark", { date: today });
+        if (!cmccMarkOk(mark)) {
+            var probe = await cmccSafeMark(st, session, "mark31/markstatus", {});
+            if (probe && probe.code === "SUCCESS") {
+                data = probe.data || data;
+                acc = accOf(data);
+                if (cmccSignedToday(data, today)) {
+                    mark = { code: "SUCCESS", status: "HAVE_MARKED", msg: "已签", data: data };
+                } else {
+                    throw new Error("签到失败：" + cmccMarkError(mark));
+                }
+            } else if (!refreshed && probe && probe.code !== "__ERR__") {
+                cmccLog("签到失败且 CK 失效，刷新 CK 后重试");
+                await refresh();
+                var chk = await cmccSafeMark(st, session, "mark31/markstatus", {});
+                if (chk && chk.code === "SUCCESS") {
+                    data = chk.data || data;
+                    acc = accOf(data);
+                }
+                if (cmccSignedToday(data, today)) {
+                    mark = { code: "SUCCESS", status: "HAVE_MARKED", msg: "已签", data: data };
+                } else {
+                    mark = await cmccSafeMark(st, session, "mark31/domark", { date: today });
+                }
+            } else {
+                throw new Error("签到失败：" + cmccMarkError(mark));
+            }
         }
-        var again = await cmccMarkApi(st, session, "mark31/markstatus", {});
+        if (!cmccMarkOk(mark)) throw new Error("签到失败：" + cmccMarkError(mark));
+        var again = await cmccSafeMark(st, session, "mark31/markstatus", {});
         if (again && again.code === "SUCCESS") {
             data = again.data || data;
-            acc = data.userinfo && data.userinfo.accumulateTimes != null ? data.userinfo.accumulateTimes : acc;
+            acc = accOf(data);
         } else if (mark && mark.data && Array.isArray(mark.data.taskAwardChance)) {
             data.taskAwardChance = mark.data.taskAwardChance;
         }
-        if (mstatus === "HAVE_MARKED") {
+        if (mark.status === "HAVE_MARKED") {
             lines.push("今日已签到（累计 " + acc + " 天）");
         } else {
             var prize = mark.data && mark.data.markPrize && mark.data.markPrize.name ? mark.data.markPrize.name : "";
@@ -874,7 +952,7 @@ async function cmccTask() {
     for (var j = 0; j < chances.length; j++) {
         var t = chances[j] || {};
         if (!t.id) continue;
-        var r = await cmccMarkApi(st, session, "mark31/taskAward/" + encodeURIComponent(String(t.id)), {});
+        var r = await cmccSafeMark(st, session, "mark31/taskAward/" + encodeURIComponent(String(t.id)), {});
         var pn = r && r.data && r.data.prizeName ? r.data.prizeName : "";
         if (r && r.code === "SUCCESS" && pn) lines.push("领奖：" + pn);
         else lines.push("领奖 " + t.id + "：" + ((r && (r.msg || r.status || r.code)) || "失败"));
