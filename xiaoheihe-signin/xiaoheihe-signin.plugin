@@ -25,6 +25,7 @@
 auto_cookie=switch,true,tag=自动捕获Cookie,desc=打开小黑盒App时自动更新Cookie
 cookie=input,"",tag=手动Cookie(可选),desc=自动捕获失效时的兜底 可留空
 cron_expr=input,"0 8 * * *",tag=签到时间,desc=默认每天08点执行 可自行更改
+retry_cron_expr=input,"0 9 * * *",tag=补跑时间,desc=首轮网络异常时兜底 已签到会自动跳过
 enable_tasks=switch,true,tag=每日任务,desc=分享帖子 游戏详情 游戏评价
 debug=switch,false,tag=调试模式,desc=开启后输出详细日志
 
@@ -34,6 +35,9 @@ request if ${url} ~= /^https?:\/\/api\.xiaoheihe\.cn\/.+/i then script("https://
 
 # 定时签到 + 每日任务
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒签到", timeout=180, enable=true, debug=${debug}
+
+# 补跑（默认 09:00）：首轮遇到网络异常时兜底；已签到会直接跳过，不会重复签
+cron ${retry_cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒签到补跑", timeout=180, enable=true, debug=${debug}
 
 # 手动触发（Loon 首页点一下即跑，忽略 cron 时间）
 generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒手动签到", img_url="arrow.clockwise", timeout=180, enable=true, debug=${debug}

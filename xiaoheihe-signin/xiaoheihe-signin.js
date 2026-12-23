@@ -90,6 +90,30 @@ function sleep(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
+/**
+ * 带退避重试的幂等请求（状态查询 / 签到，服务端均幂等）
+ * 背景：Loon 隧道刚唤醒时常见 "Socket closed by remote peer"，几秒内即恢复；
+ *       无退避重试会让整轮签到直接判死。
+ */
+async function withRetry(label, fn, tries, delaysMs) {
+  var n = tries || 3;
+  var waits = delaysMs || [1500, 4000];
+  var lastErr = null;
+  for (var i = 0; i < n; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      if (i < n - 1) {
+        var w = waits[Math.min(i, waits.length - 1)];
+        log("- ⚠️ " + label + "失败(" + (i + 1) + "/" + n + "): " + e.message + "，" + Math.round(w / 1000) + "s 后重试");
+        await sleep(w);
+      }
+    }
+  }
+  throw lastErr;
+}
+
 function httpGet(url, headers) {
   return new Promise(function (resolve, reject) {
     $httpClient.get({ url: url, headers: headers || {}, timeout: 20000 }, function (error, response, data) {
@@ -460,12 +484,13 @@ async function signAccount(account) {
   var signExp = 0;
   var signCoin = 0;
   var signLine = "";
+  var signFailed = false;
   var tasks = { byId: {}, byTitle: {}, all: [] };
   var user = null;
   var beforeUser = null;
   // 连签天数：从 sign_list 从尾部数连续 is_sign=true（含补签）
   try {
-    var signListRes = await signedGet(account, "/task/sign_list/");
+    var signListRes = await withRetry("获取连签天数", function () { return signedGet(account, "/task/sign_list/"); });
     if (signListRes.status === "ok" && signListRes.result && signListRes.result.sign_list) {
       var sl = signListRes.result.sign_list;
       for (var si = sl.length - 1; si >= 0; si--) {
@@ -479,7 +504,7 @@ async function signAccount(account) {
   // 签到状态（sign_in_exp=经验, sign_in_coin=H币, 均为接口真实值）
   // 注意: result.level_info 是脏数据（coin=0/exp=5870/max_exp=20），不能用来统计
   try {
-    state = await signedGet(account, "/task/sign_v3/get_sign_state");
+    state = await withRetry("获取签到状态", function () { return signedGet(account, "/task/sign_v3/get_sign_state"); });
     if (state && state.result) {
       if (state.result.sign_in_exp) signExp = state.result.sign_in_exp;
       if (state.result.sign_in_coin) signCoin = state.result.sign_in_coin;
@@ -489,7 +514,7 @@ async function signAccount(account) {
   }
   // 任务状态 + 用户信息
   try {
-    var list = await signedGet(account, "/task/list_v2/");
+    var list = await withRetry("获取任务状态", function () { return signedGet(account, "/task/list_v2/"); });
     if (list.status === "ok" && list.result) {
       if (list.result.task_list) {
         tasks = indexDailyTasks(list.result.task_list);
@@ -510,6 +535,14 @@ async function signAccount(account) {
     log("- ⚠️ 获取任务状态异常: " + e.message);
   }
 
+  // 网络不可用：签到状态与任务列表都没拿到 → 本轮什么也做不了。
+  // 不继续往下跑，避免把「拿不到数据」误解成「任务都已完成」。
+  if (!state && !tasks.all.length) {
+    var netMsg = "❌ 网络异常 · 签到未执行（签到状态与任务列表均获取失败）";
+    log("- " + netMsg);
+    return { ok: false, msg: "📅 " + netMsg + "\n💡 网络恢复后请在 Loon 首页手动点一次，或等下一个 cron" };
+  }
+
   // 1. 签到
   log("#### 签到");
   try {
@@ -526,16 +559,13 @@ async function signAccount(account) {
       log("- ✅ 今日已签到");
     } else {
       log("- 今日未签到，正在签到...");
-      // 签到请求带重试（网络抖动/服务端断连时重试 2 次）
+      // 签到请求带退避重试（网络抖动/服务端断连）；服务端幂等，重复签到返回 state:ignore
       var sign = null;
-      for (var retry = 0; retry < 3; retry++) {
-        try {
-          sign = await signedGet(account, "/task/sign_v3/sign");
-          break;
-        } catch (e2) {
-          if (retry < 2) { log("- ⚠️ 签到请求失败，重试 " + (retry + 1) + "/2..."); await sleep(1000); }
-          else { sign = null; }
-        }
+      try {
+        sign = await withRetry("签到请求", function () { return signedGet(account, "/task/sign_v3/sign"); });
+      } catch (e2) {
+        log("- ⚠️ 签到请求重试后仍失败: " + e2.message);
+        sign = null;
       }
       if (sign) {
       if (sign.status === "ok") {
@@ -554,15 +584,18 @@ async function signAccount(account) {
         }
       } else {
         signLine = "❌ 签到 · 失败 " + (sign.msg || sign.status);
+        signFailed = true;
         log("- ❌ 签到失败: " + (sign.msg || sign.status));
       }
       } else {
         signLine = "❌ 签到 · 网络异常（重试后仍失败）";
+        signFailed = true;
         log("- ❌ 签到失败: 网络异常（重试后仍失败）");
       }
     }
   } catch (e) {
     signLine = "❌ 签到 · 异常 " + e.message;
+    signFailed = true;
     log("- ❌ 签到异常: " + e.message);
   }
   if (streak > 0) log("- 🔥 连续签到: " + streak + "天");
@@ -606,10 +639,14 @@ async function signAccount(account) {
       ];
       for (var ri = 0; ri < runners.length; ri++) {
         var runner = runners[ri];
-        if (taskState(tasks, runner.id, runner.title) !== "waiting") {
+        var rState = taskState(tasks, runner.id, runner.title);
+        // 只有服务端明确返回 finish 才跳过；状态未知（任务列表没拿到）按未完成处理，
+        // 不能再把「拿不到状态」当成「今日已完成」（旧版会误报已完成并跳过任务）
+        if (rState === "finish") {
           log("- 今日" + runner.label + "任务已完成");
           continue;
         }
+        if (rState === "") log("- ⚠️ 任务状态未知，按未完成处理: " + runner.label);
         if (overBudget()) {
           log("- ⏱️ 已用 " + elapsedS() + "s 超出预算，跳过剩余任务（明日会补跑）");
           taskResults.push("⏱️ " + runner.label + " · 超时跳过（明日补跑）");
@@ -725,7 +762,15 @@ async function signAccount(account) {
   if (gotExp > 0) gainParts.push("+" + gotExp + "经验");
   if (gotCoin > 0) gainParts.push("+" + gotCoin + "H币");
   if (gotBattery > 0) gainParts.push("+" + gotBattery + "盒电");
-  var gainLine = gainParts.length ? "📈 今日获得: " + gainParts.join(" / ") : "📈 今日获得: 无新增（已全部完成）";
+  var gainLine;
+  if (gainParts.length) {
+    gainLine = "📈 今日获得: " + gainParts.join(" / ");
+  } else if (diffOk || tasks.all.length) {
+    gainLine = "📈 今日获得: 无新增（已全部完成）";
+  } else {
+    // 没有任何可用数据（接口全失败）时不要谎报"已完成"
+    gainLine = "📈 今日获得: 未知（接口数据不可用）";
+  }
   log(gainLine);
 
   // 5.6 用户信息 + 预计升级天数（最后结算：用今日真实所得推算）
@@ -750,7 +795,7 @@ async function signAccount(account) {
   // 用户信息（最后）：控制台与通知共用同一份，避免两处算法漂移
   for (var il2 = 0; il2 < infoLines.length; il2++) lines.push(infoLines[il2]);
 
-  return { ok: true, msg: lines.join("\n") };
+  return { ok: !signFailed, msg: lines.join("\n") };
 }
 
 // ============ 主流程 ============
