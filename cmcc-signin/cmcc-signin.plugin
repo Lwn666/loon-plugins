@@ -2,7 +2,7 @@
 #!desc=中国移动 App 每日自动签到并领取累计签到奖励。打开中国移动 App 签到页自动捕获登录凭证 无需手填
 #!author=Lwn666
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-signin/README.md
-#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc.png
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc-signin.png
 #!category=Sign
 #!system=iOS,iPadOS
 #!system_version=15
