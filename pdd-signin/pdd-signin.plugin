@@ -46,8 +46,5 @@ request if ${url} ~= /^https:\/\/(m\.pinduoduo\.net\/|api\.pinduoduo\.com\/api\/
 # 定时打卡 + 消费券点亮
 cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/pdd-signin/pdddk.js", {${NOTICE}, ${DEBUG}, ${LIGHT_ENABLE}}) with tag="拼多多自动打卡", timeout=240, enable=true, debug=${DEBUG}
 
-# 手动触发（Loon 首页点一下即跑）
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/pdd-signin/pdddk.js", {${NOTICE}, ${DEBUG}, ${LIGHT_ENABLE}}) with tag="拼多多手动打卡", img_url="checkmark.seal", timeout=240, enable=true, debug=${DEBUG}
-
 [MITM]
 hostname = m.pinduoduo.net, api.pinduoduo.com, mobile.yangkeduo.com

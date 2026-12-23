@@ -39,5 +39,3 @@ CRONEXP=input,"5 8 * * *",tag=执行时间,desc=默认每天08:05
 
 [Script]
 cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/taotu-scratch/taotu-scratch.js", {${USERNAME}, ${PASSWORD}, ${RENEW}, ${RENEW_DAYS}, ${MAXCARDS}, ${NOTIFY}}) with tag="淘图自动签到+续期", timeout=300, enable=true
-
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/taotu-scratch/taotu-scratch.js", {${USERNAME}, ${PASSWORD}, ${RENEW}, ${RENEW_DAYS}, ${MAXCARDS}, ${NOTIFY}}) with tag="淘图手动跑一次", img_url="arrow.clockwise", timeout=300, enable=true

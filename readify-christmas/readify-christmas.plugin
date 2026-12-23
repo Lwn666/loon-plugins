@@ -59,8 +59,5 @@ request if ${url} ~= /^https:\/\/(readifyapp\.voiceclub\.cn|app\.readifyai\.com)
 # 定时执行（自动抽奖 + 兑换）
 cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/readify-christmas/readify-christmas.js", {${DRAW_ENABLE}, ${EXCHANGE_ENABLE}, ${GRAND_FIRST}, ${THREE_COLOR_OPTION}, ${DEBUG}, ${NOTICE}}) with tag="Readify圣诞活动", timeout=90, enable=true, debug=${DEBUG}
 
-# 手动触发（Loon 首页点一下即跑）
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/readify-christmas/readify-christmas.js", {${DRAW_ENABLE}, ${EXCHANGE_ENABLE}, ${GRAND_FIRST}, ${THREE_COLOR_OPTION}, ${DEBUG}, ${NOTICE}}) with tag="Readify圣诞立即执行", img_url="gift", timeout=90, enable=true, debug=${DEBUG}
-
 [MITM]
 hostname = readifyapp.voiceclub.cn, app.readifyai.com

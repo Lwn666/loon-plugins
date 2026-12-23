@@ -47,6 +47,3 @@ DEBUG=switch,false,tag=调试模式,desc=开启后输出详细日志
 # 定时轮询：每 15 分钟检查一次，到达当天随机时间才真正签到
 # 注意：本条不传 MANUAL_RUN，脚本据此识别为定时轮询
 cron "*/15 8-12 * * *" then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/agentrouter/agentrouter-signin.js", {${ACCOUNTS}, ${RANDOM_WINDOW}, ${FORCE}, ${DEBUG}}) with tag="AgentRouter 自动签到", timeout=120, enable=true, debug=${DEBUG}
-
-# 首页手动触发：传 MANUAL_RUN，忽略随机窗口与当日状态，立即执行并推送通知
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/agentrouter/agentrouter-signin.js", {${ACCOUNTS}, ${RANDOM_WINDOW}, ${FORCE}, ${DEBUG}, ${MANUAL_RUN}}) with tag="AgentRouter 手动签到", img_url="arrow.clockwise", timeout=120, enable=true, debug=${DEBUG}

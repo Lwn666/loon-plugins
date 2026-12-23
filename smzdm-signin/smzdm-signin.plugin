@@ -36,8 +36,5 @@ request if ${url} ~= /^https?:\/\/(www|user-api|zhiyou)\.smzdm\.com\//i then scr
 # 定时签到
 cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-signin.js", {${cookie}, ${force}, ${debug}}) with tag="什么值得买 签到", timeout=90, enable=true, debug=${debug}
 
-# 手动触发（Loon 首页点一下即跑）
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/smzdm-signin/smzdm-signin.js", {${cookie}, ${force}, ${debug}}) with tag="什么值得买 手动签到", img_url="checkmark.circle", timeout=90, enable=true, debug=${debug}
-
 [MITM]
 hostname = www.smzdm.com, user-api.smzdm.com, zhiyou.smzdm.com
