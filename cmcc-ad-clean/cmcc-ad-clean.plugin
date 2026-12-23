@@ -2,7 +2,7 @@
 #!desc=去除中国移动 App 开屏广告、首页弹窗与悬浮广告、推荐区块，精简底部导航与我的页，清除红点角标、推送、Toast 与搜索热词
 #!author=TG@ZenMoFiShi（Loon 适配 Lwn666）
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/cmcc-ad-clean/README.md
-#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc-ad-clean.png
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/cmcc-app.png
 #!category=AdBlock
 #!system=iOS,iPadOS
 #!system_version=15
