@@ -28,16 +28,17 @@ cron_expr=input,"0 8 * * *",tag=签到时间,desc=默认每天08点执行 可自
 retry_cron_expr=input,"0 9 * * *",tag=补跑时间,desc=首轮网络异常时兜底 已签到会自动跳过
 enable_tasks=switch,true,tag=每日任务,desc=分享帖子 游戏详情 游戏评价
 debug=switch,false,tag=调试模式,desc=开启后输出详细日志
+hkey_server=input,"https://sub.lwn666.dpdns.org/hkey",tag=签名服务地址,desc=默认自建服务 兼容 hkey.qcciii.com 接口
 
 [Script]
 # 凭证捕获：打开小黑盒 App 任意页面自动截获 Cookie
 request if ${url} ~= /^https?:\/\/api\.xiaoheihe\.cn\/.+/i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/capture.js") with tag="小黑盒捕获Cookie", timeout=10, enable=${auto_cookie}
 
 # 定时签到 + 每日任务
-cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒签到", timeout=180, enable=true, debug=${debug}
+cron ${cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}, ${hkey_server}}) with tag="小黑盒签到", timeout=180, enable=true, debug=${debug}
 
 # 补跑（默认 09:00）：首轮遇到网络异常时兜底；已签到会直接跳过，不会重复签
-cron ${retry_cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒签到补跑", timeout=180, enable=true, debug=${debug}
+cron ${retry_cron_expr} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}, ${hkey_server}}) with tag="小黑盒签到补跑", timeout=180, enable=true, debug=${debug}
 
 # 手动触发（Loon 首页点一下即跑，忽略 cron 时间）
-generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}}) with tag="小黑盒手动签到", img_url="arrow.clockwise", timeout=180, enable=true, debug=${debug}
+generic then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/xiaoheihe-signin/xiaoheihe-signin.js", {${cookie}, ${enable_tasks}, ${debug}, ${hkey_server}}) with tag="小黑盒手动签到", img_url="arrow.clockwise", timeout=180, enable=true, debug=${debug}

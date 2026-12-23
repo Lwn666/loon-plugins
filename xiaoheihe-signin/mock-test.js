@@ -33,6 +33,7 @@ const userFixture = { battery: 226, level_info: { coin: 6727, level: 10, exp: 24
 function run(scenario) {
   return new Promise((resolve) => {
     const logs = [];
+    const urls = [];
     const notes = [];
     let calls = {};
     let done = false;
@@ -57,7 +58,8 @@ function run(scenario) {
 
     function handle(method, url, body, cb) {
       let key;
-      if (url.includes('hkey.qcciii.com')) key = 'hkey';
+      urls.push(url);
+      if (url.includes('/hkey')) key = 'hkey';
       else if (url.includes('/task/sign_list/')) key = 'sign_list';
       else if (url.includes('/task/sign_v3/get_sign_state')) key = 'sign_state';
       else if (url.includes('/task/list_v2/')) key = 'list_v2';
@@ -74,7 +76,7 @@ function run(scenario) {
       let payload;
       if (key === 'hkey') {
         if (method === 'POST') payload = { status: 'ok', result: { data: 'x', key: 'k', sid: 's', time: String(Math.floor(Date.now() / 1000)) } };
-        else payload = { status: 'ok', result: { hkey: 'hk', version: '1.0', build: '1' } };
+        else payload = { status: 'ok', result: { hkey: 'hk', version: '1.0', build: '1', nonce: 'NONCE_SVC', _rnd: '14:ABCDEF' } };
       } else if (key === 'sign_list') {
         payload = { status: 'ok', result: { sign_list: [{ is_sign: true }, { is_sign: true }] } };
       } else if (key === 'sign_state') {
@@ -99,13 +101,13 @@ function run(scenario) {
     try {
       vm.runInContext(code, sandbox, { filename: 'xiaoheihe-signin.js' });
     } catch (e) {
-      return resolve({ logs, notes, calls, done: true, error: e.message });
+      return resolve({ logs, notes, calls, urls, done: true, error: e.message });
     }
     const t0 = Date.now();
     const timer = setInterval(() => {
       if (done || Date.now() - t0 > 120000) {
         clearInterval(timer);
-        resolve({ logs, notes, calls, done, timedOut: !done });
+        resolve({ logs, notes, calls, urls, done, timedOut: !done });
       }
     }, 50);
   });
@@ -166,6 +168,16 @@ function check(name, cond, extra) {
     const all = r.logs.join('\n');
     check('5 已签到: 显示今日已签到且不调 sign', /今日已签到/.test(all) && (r.calls['sign'] || 0) === 0);
     check('5 已签到: 通知无 ⚠️', r.notes.length === 1 && !r.notes[0].title.includes('⚠️'));
+  }
+
+  // 场景 6：签名来自自建服务 → 业务请求必须带上服务返回的 nonce 和 _rnd
+  {
+    const r = await run({ signed: true, taskStates: { '1': 'finish', '19': 'finish', '31': 'finish' } });
+    const hkeyUrl = r.urls.find(u => u.includes('/hkey')) || '';
+    const stateUrl = r.urls.find(u => u.includes('api.xiaoheihe.cn') && u.includes('get_sign_state')) || '';
+    check('6 签名: 默认请求自建签名服务', hkeyUrl.startsWith('https://sub.lwn666.dpdns.org/hkey'), hkeyUrl.slice(0, 80));
+    check('6 签名: 业务请求用服务返回的 nonce', /nonce=NONCE_SVC/.test(stateUrl), stateUrl.slice(0, 160));
+    check('6 签名: 业务请求带 _rnd', /_rnd=14:ABCDEF/.test(stateUrl));
   }
 
   const failed = results.filter(x => !x.ok);

@@ -17,7 +17,11 @@
  */
 
 // ============ 配置 ============
-var HKEY_SERVER = "https://hkey.qcciii.com/hkey";
+// 签名服务：原第三方 hkey.qcciii.com 已于 2026-12-18 停服（域名 NXDOMAIN），
+// 改用自建服务（OCI2 上跑本地签名算法，经 CF 隧道暴露，接口与 qcciii 兼容）。
+// 可在插件参数 hkey_server 里换成其它兼容服务。
+var HKEY_SERVER_DEFAULT = "https://sub.lwn666.dpdns.org/hkey";
+var HKEY_SERVER = getEnv("hkey_server") || HKEY_SERVER_DEFAULT;
 var DEFAULT_IMEI = "4187fb55b1be198a";
 var API_HOST = "https://api.xiaoheihe.cn";
 var DATA_HOST = "https://data.xiaoheihe.cn";
@@ -47,7 +51,7 @@ function getEnv(name) {
       if (arg && typeof arg === "object") {
         if (Array.isArray(arg)) {
           // 数组格式: ["cookie值","true","false"]（按 argument=[{a},{b},{c}] 顺序）
-          var idxMap = { cookie: 0, cron_expr: 0, enable_tasks: 1, debug: 2, auto_cookie: 0, name: 0, region: 1 };
+          var idxMap = { cookie: 0, cron_expr: 0, enable_tasks: 1, debug: 2, auto_cookie: 0, name: 0, region: 1, hkey_server: 3 };
           if (idxMap[name] !== undefined && arg[idxMap[name]] !== undefined) {
             return String(arg[idxMap[name]]);
           }
@@ -315,8 +319,9 @@ async function signedGet(account, path, extraParams) {
   var query = "heybox_id=" + account.heyboxId +
     "&imei=" + account.imei +
     "&device_info=" + encodeURIComponent(DEVICE_INFO) +
-    "&nonce=" + NONCE_SIGN +
+    "&nonce=" + (hk.nonce || NONCE_SIGN) +
     "&hkey=" + hk.hkey +
+    (hk._rnd ? "&_rnd=" + hk._rnd : "") +
     "&os_type=Android&x_os_type=Android&x_client_type=mobile" +
     "&os_version=" + OS_VERSION + "&version=" + hk.version + "&build=" + hk.build +
     "&_time=" + timeSec +
@@ -342,8 +347,9 @@ async function sendReport(account, textPayload, sessionId) {
     "&heybox_id=" + account.heyboxId +
     "&imei=" + account.imei +
     "&device_info=" + encodeURIComponent(DEVICE_INFO) +
-    "&nonce=" + NONCE_REPORT +
+    "&nonce=" + (hk.nonce || NONCE_REPORT) +
     "&hkey=" + hk.hkey +
+    (hk._rnd ? "&_rnd=" + hk._rnd : "") +
     "&os_type=Android&x_os_type=Android&x_client_type=mobile" +
     "&os_version=" + OS_VERSION + "&version=" + hk.version + "&build=" + hk.build +
     "&_time=" + hk.time +
