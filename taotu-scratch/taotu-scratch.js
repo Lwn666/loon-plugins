@@ -13,9 +13,10 @@
  *
  * 流程: 登录/复用 session -> 签到 -> 会员剩余天数不足阈值时用积分买月卡续期 -> （站点开启时）刮刮乐 -> 汇总通知
  *
- * WAF: 站点 2026-12-24 起全站接入 SafeLine（雷池）动态防护，未通过挑战的请求返回 468 挑战页。
- *      脚本内置挑战求解（issue -> calc.wasm 同款纯 JS 计算 -> verify -> sl-challenge-jwt），
- *      拿到 cookie 后存本地复用；cookie 失效收到 468 时自动重算，对上层流程透明。
+ * WAF: 站点 2026-12-24 起全站接入 SafeLine（雷池）动态防护：
+ *      - 未通过挑战的请求返回 468 挑战页 -> 脚本内置求解（issue -> calc.wasm 同款纯 JS 计算 -> verify -> sl-challenge-jwt）
+ *      - 站点繁忙/首次进入会返回 465 排队页 -> 用 sl-waiting-* cookie 轮询 /.safeline/api/waiting/query 直到放行
+ *      SafeLine 的 cookie 统一存在本地 jar（taotu_sl_jar）里复用，失效时自动重算/重排，对上层流程透明。
  */
 
 const BASE = "https://ue2.taotu.ink";
@@ -23,6 +24,7 @@ const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/6
 const SKEY = "taotu_session_id";
 const RKEY = "taotu_redeem_pending";
 const SLKEY = "taotu_sl_jwt";
+const SLJAR = "taotu_sl_jar";
 // SafeLine 挑战通过后前端写入的 JWT cookie 名（16 字符，拆开拼接避免被网关脱敏改写）
 const SL_COOKIE = ["sl-","chal","lenge","-jwt"].join("");
 
@@ -164,26 +166,93 @@ function parseWafPage(html) {
   return { clientId: m1[1], host: m2 ? m2[1] : "challenge.rivers.chaitin.cn" };
 }
 
-function slPost(url, body) {
+// ---------- WAF cookie 罐 ----------
+function readJar() {
+  try {
+    const o = JSON.parse($persistentStore.read(SLJAR) || "{}");
+    if (o && typeof o === "object") return o;
+  } catch (e) {}
+  return {};
+}
+function writeJar(jar) { $persistentStore.write(JSON.stringify(jar), SLJAR); }
+function jarCookie(jar) {
+  const out = [];
+  Object.keys(jar).forEach(function (k) { if (jar[k]) out.push(k + "=" + jar[k]); });
+  return out.join("; ");
+}
+function mergeSetCookie(h) {
+  try {
+    let sc = (h && (h["set-cookie"] || h["Set-Cookie"])) || "";
+    if (Array.isArray(sc)) sc = sc.join("\n");
+    sc = String(sc);
+    if (!sc) return;
+    const jar = readJar();
+    let changed = false;
+    sc.split(/\n+/).forEach(function (line) {
+      const m = line.match(/^\s*([^=;\s]+)=([^;\n]*)/);
+      if (!m) return;
+      const name = m[1], val = m[2];
+      if (!/^sl/i.test(name)) return;   // 只收 SafeLine 的 cookie（session_id 单独管）
+      if (!val) return;                  // 服务端会回写空值（如 sl_jwt_sign=），不能拿它覆盖
+      if (jar[name] !== val) { jar[name] = val; changed = true; }
+    });
+    if (changed) writeJar(jar);
+  } catch (e) {}
+}
+
+function sendRequest(method, url, opts) {
   return new Promise(function (resolve) {
-    $httpClient.post({
-      url: url,
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json, */*",
-        "User-Agent": UA,
-        "Origin": BASE,
-        "Referer": BASE + "/"
-      },
-      body: JSON.stringify(body),
-      timeout: 15000
-    }, function (err, resp, data) {
-      if (err) { resolve({ ok: false, status: 0, json: null, raw: "" }); return; }
+    opts = opts || {};
+    const headers = {
+      "Content-Type": "application/json",
+      "Accept": "application/json, text/plain, */*",
+      "User-Agent": UA,
+      "Origin": BASE,
+      "Referer": BASE + "/?tab=profile"
+    };
+    if (opts.headers) Object.keys(opts.headers).forEach(function (k) { headers[k] = opts.headers[k]; });
+    if (opts.withCookie !== false) {
+      const sid = $persistentStore.read(SKEY);
+      const jar = readJar();
+      if (!jar[SL_COOKIE]) {
+        const old = $persistentStore.read(SLKEY);   // 兼容上一版只存 JWT 的键
+        if (old) { jar[SL_COOKIE] = old; writeJar(jar); }
+      }
+      const parts = [];
+      if (sid) parts.push("session_id=" + sid);
+      const jc = jarCookie(jar);
+      if (jc) parts.push(jc);
+      if (parts.length) headers.Cookie = parts.join("; ");
+    }
+    const req = { url: url, headers: headers, "auto-cookie": false, timeout: opts.timeout || 20000 };
+    if (opts.body !== undefined) req.body = JSON.stringify(opts.body);
+
+    const cb = function (err, resp, data) {
+      if (err) { resolve({ ok: false, status: 0, err: String(err), json: null, raw: "" }); return; }
+      const h = (resp && resp.headers) || {};
+      try { mergeSetCookie(h); } catch (e) {}
+      try {
+        let sc = h["set-cookie"] || h["Set-Cookie"] || "";
+        if (Array.isArray(sc)) sc = sc.join("\n");
+        const m = String(sc).match(/session_id=([^;,\s]+)/);
+        if (m && m[1] && m[1] !== $persistentStore.read(SKEY)) { $persistentStore.write(m[1], SKEY); log("已更新 session_id"); }
+      } catch (e) {}
       let j = null;
       try { j = JSON.parse(data); } catch (e) {}
       const st = resp ? resp.status : 0;
       resolve({ ok: st >= 200 && st < 300, status: st, json: j, raw: typeof data === "string" ? data : "" });
-    });
+    };
+    if (method === "GET") $httpClient.get(req, cb);
+    else $httpClient.post(req, cb);
+  });
+}
+
+function slPost(url, body) {
+  return sendRequest("POST", url, {
+    body: body,
+    withCookie: false,
+    headers: { "Accept": "application/json, */*", "Origin": BASE, "Referer": BASE + "/" },
+    timeout: 15000
   });
 }
 
@@ -227,64 +296,65 @@ async function solveWaf(html) {
     log("WAF verify 失败: HTTP " + v.status + " " + String(v.raw || "").slice(0, 120));
     return null;
   }
-  $persistentStore.write(jwt, SLKEY);
+  const jar = readJar();
+  jar[SL_COOKIE] = jwt;
+  writeJar(jar);
+  $persistentStore.write("", SLKEY);
   log("WAF 挑战通过，已更新 challenge cookie");
   return jwt;
 }
 
+// ---------- 排队（465 等待室） ----------
+async function waitQueue() {
+  log("站点排队中，等待放行…");
+  const t0 = Date.now();
+  let lastLog = 0, bad = 0;
+  for (let i = 0; i < 40; i++) {
+    const q = await sendRequest("GET", BASE + "/.safeline/api/waiting/query", { timeout: 12000 });
+    const d = (q.json && q.json.data) ? q.json.data : null;
+    const pos = (d && typeof d.pos === "number") ? d.pos : -1;
+    if (pos === 0) { log("排队通过（" + Math.round((Date.now() - t0) / 1000) + "s）"); return true; }
+    if (pos > 0) {
+      bad = 0;
+      if (Date.now() - lastLog > 12000) {
+        log("排队中：第 " + pos + " 位" + (typeof d.total === "number" ? " / 共 " + d.total + " 位" : ""));
+        lastLog = Date.now();
+      }
+    } else if (++bad >= 3) {
+      log("排队查询异常: HTTP " + q.status + " " + String(q.raw || "").slice(0, 100));
+      return false;
+    }
+    await sleep(3000);
+  }
+  log("排队超时（" + Math.round((Date.now() - t0) / 1000) + "s）");
+  return false;
+}
+
 // ---------- HTTP ----------
 function rawRequest(method, path, body) {
-  return new Promise(function (resolve) {
-    const opts = {
-      url: BASE + path,
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/plain, */*",
-        "User-Agent": UA,
-        "Origin": BASE,
-        "Referer": BASE + "/?tab=profile"
-      },
-      "auto-cookie": true,
-      timeout: 20000
-    };
-    const sid = $persistentStore.read(SKEY);
-    const jwt = $persistentStore.read(SLKEY);
-    const ck = [];
-    if (sid) ck.push("session_id=" + sid);
-    if (jwt) ck.push(SL_COOKIE + "=" + jwt);
-    if (ck.length) opts.headers.Cookie = ck.join("; ");
-    if (body !== undefined) opts.body = JSON.stringify(body);
-
-    const cb = function (err, resp, data) {
-      if (err) { resolve({ ok: false, status: 0, err: String(err), json: null, raw: "" }); return; }
-      try {
-        const h = (resp && resp.headers) || {};
-        let sc = h["set-cookie"] || h["Set-Cookie"] || "";
-        if (Array.isArray(sc)) sc = sc.join("\n");
-        const m = String(sc).match(/session_id=([^;,\s]+)/);
-        if (m && m[1] && m[1] !== sid) { $persistentStore.write(m[1], SKEY); log("已更新 session_id"); }
-      } catch (e) {}
-      let j = null;
-      try { j = JSON.parse(data); } catch (e) {}
-      const st = resp ? resp.status : 0;
-      resolve({ ok: st >= 200 && st < 300, status: st, json: j, raw: typeof data === "string" ? data : "" });
-    };
-    if (method === "GET") $httpClient.get(opts, cb);
-    else $httpClient.post(opts, cb);
-  });
+  return sendRequest(method, BASE + path, { body: body });
 }
 
 function isWafPage(r) {
-  return !!r && (r.status === 468 || r.status === 465 || String(r.raw || "").indexOf("SafeLineChallenge") >= 0);
+  return !!r && (r.status === 468 || String(r.raw || "").indexOf("SafeLineChallenge") >= 0);
 }
 
-async function api(method, path, body, retried) {
+async function api(method, path, body, depth) {
+  const d = depth || 0;
   const r = await rawRequest(method, path, body);
-  if (!isWafPage(r)) return r;
-  if (retried) { log("WAF 挑战后仍被拦截: HTTP " + r.status); return r; }
-  const jwt = await solveWaf(r.raw);
-  if (!jwt) return r;
-  return api(method, path, body, true);
+  if (r.status === 465) {
+    if (d >= 3) { log("排队重试过多，仍被限制: HTTP 465"); return r; }
+    const ok = await waitQueue();
+    if (!ok) return r;
+    return api(method, path, body, d + 1);
+  }
+  if (isWafPage(r)) {
+    if (d >= 3) { log("WAF 挑战后仍被拦截: HTTP " + r.status); return r; }
+    const jwt = await solveWaf(r.raw);
+    if (!jwt) return r;
+    return api(method, path, body, d + 1);
+  }
+  return r;
 }
 
 // ---------- 登录 ----------
