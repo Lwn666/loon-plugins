@@ -59,8 +59,9 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴链接 → 安装。
 站点全站接入了 SafeLine（雷池）动态防护：没带挑战凭证的请求（包括脚本的 `$httpClient`）一律返回 **468** 挑战页。
 
 - 脚本内置了挑战求解：解析 468 页里的 `client_id` 与挑战域名 → `POST /challenge/v2/api/issue` 拿题 → 用与 `calc.wasm` 逐指令等价的纯 JS 计算（Loon 脚本引擎不依赖 WebAssembly）→ `POST /challenge/v2/api/verify` 换 JWT → 写 cookie 复用
-- 挑战凭证存在本机 `$persistentStore`（`taotu_sl_jwt`）；过期或失效再次收到 468 时自动重算，对签到/续期流程透明
-- 验证：issue → calc → verify 得到的凭证在另一台机器的 curl 上同样放行（非 IP 绑定）；`node` 下对 3 万组随机输入与 wasm 输出逐项一致
+- 站点繁忙/新会话还会返回 **465 排队页**（等待室）：脚本用响应下发的 `sl-waiting-*` cookie 轮询 `/.safeline/api/waiting/query`（每 3 秒，最多约 2 分钟）直到放行，再重发原请求
+- SafeLine 的 cookie（`sl-challenge-jwt`、`sl-waiting-*`、`sl_jwt_*` 等）统一存本机 `$persistentStore` 的 `taotu_sl_jar`；失效收到 468 / 465 时自动重算或重排，对签到/续期流程透明（第二次运行直接复用，无挑战无排队）
+- 验证：issue → calc → verify 得到的凭证在另一台机器的 curl 上同样放行（非 IP 绑定）；`node` 下对 3 万组随机输入与 wasm 输出逐项一致；真实站点跑通 468 → 465 排队 → 放行 → 应用层返回
 
 ## 注意
 
