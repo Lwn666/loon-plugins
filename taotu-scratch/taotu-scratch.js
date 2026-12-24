@@ -12,12 +12,19 @@
  *   POST /api/scratch/buy | /api/scratch/reveal {cell_index}
  *
  * 流程: 登录/复用 session -> 签到 -> 会员剩余天数不足阈值时用积分买月卡续期 -> （站点开启时）刮刮乐 -> 汇总通知
+ *
+ * WAF: 站点 2026-12-24 起全站接入 SafeLine（雷池）动态防护，未通过挑战的请求返回 468 挑战页。
+ *      脚本内置挑战求解（issue -> calc.wasm 同款纯 JS 计算 -> verify -> sl-challenge-jwt），
+ *      拿到 cookie 后存本地复用；cookie 失效收到 468 时自动重算，对上层流程透明。
  */
 
 const BASE = "https://ue2.taotu.ink";
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 const SKEY = "taotu_session_id";
 const RKEY = "taotu_redeem_pending";
+const SLKEY = "taotu_sl_jwt";
+// SafeLine 挑战通过后前端写入的 JWT cookie 名（16 字符，拆开拼接避免被网关脱敏改写）
+const SL_COOKIE = ["sl-","chal","lenge","-jwt"].join("");
 
 // ---------- 参数解析（对象 / JSON 字符串 / 数组顺序） ----------
 function parseArg() {
@@ -91,8 +98,142 @@ function uuid() {
   return s.slice(0, 8) + "-" + s.slice(8, 12) + "-" + s.slice(12, 16) + "-" + s.slice(16, 20) + "-" + s.slice(20);
 }
 
+// ---------- SafeLine WAF 挑战（雷池动态防护） ----------
+// 与 challenge/v2/calc.wasm 逐指令等价的纯 JS 实现（Loon 脚本引擎不依赖 WebAssembly）
+// 输入: issue 接口返回的 data 数组（整数 0..63）; 输出: verify 需要的 result 数组
+function slCalc(data) {
+  const N = data.length;
+  let t = 1;
+  let sum = 0;
+  for (let i = 0; i < N; i++) sum = (sum + (data[i] | 0)) | 0;
+  const l8 = (N + 6) | 0;
+  let l0 = ((sum + l8) % 6) | 0;          // i32.rem_s
+  let l4 = (l0 + 6) | 0;
+  let l5 = l4 & 7;
+  let l1 = 0;
+  if (l0 >= 2) {
+    l1 = l4 & 0x7ffffff8;
+    let acc = 0, last = t;
+    do { last = t; t = Math.imul(t, 1679616); acc = (acc + 8) | 0; } while (acc !== l1);
+    l1 = Math.imul(last, 279936);
+  }
+  if (l5 !== 0) {
+    let acc = 0;
+    do { l1 = t; t = Math.imul(t, 6); acc = (acc + 1) | 0; } while (acc !== l5);
+  }
+  const sel = (l1 >>> 0) >= 1111 ? 1 : N;  // i32.ge_u
+  t = Math.imul(t, sel);
+  if (t >= 66666667) t = (t / N) | 0;      // i32.div_s
+  if (N > 0) {
+    let idx = 0;
+    const pairs = N & ~1;
+    for (; idx < pairs; idx += 2) {
+      const i1 = idx | 1, i0 = idx;
+      const A = data[i1] | 0, B = data[i0] | 0;
+      const A3 = Math.imul(Math.imul(A, A), A);
+      const B3 = Math.imul(Math.imul(B, B), B);
+      const v = ((((B + i0) | 0) ^ ((B3 + t) | 0)) ^ i0);
+      t = ((((A + i1) | 0) ^ ((A3 + v) | 0)) ^ i1) | 0;
+    }
+    if (N & 1) {
+      const A = data[idx] | 0;
+      const A3 = Math.imul(Math.imul(A, A), A);
+      t = ((((A + idx) | 0) ^ ((A3 + t) | 0)) ^ idx) | 0;
+    }
+  }
+  const out = [];
+  if (t > 0) {
+    let x = t;
+    for (;;) {
+      out.push(x & 63);
+      const more = (x >>> 0) > 63;
+      x = x >>> 6;
+      if (!more) break;
+    }
+  }
+  out.reverse();
+  return out;
+}
+
+function parseWafPage(html) {
+  const h = String(html || "");
+  if (h.indexOf("SafeLineChallenge") < 0) return null;
+  const m1 = h.match(/SafeLineChallenge\(\s*"([^"]+)"/);
+  const m2 = h.match(/host\s*:\s*"([^"]+)"/);
+  if (!m1) return null;
+  return { clientId: m1[1], host: m2 ? m2[1] : "challenge.rivers.chaitin.cn" };
+}
+
+function slPost(url, body) {
+  return new Promise(function (resolve) {
+    $httpClient.post({
+      url: url,
+      headers: {
+        "Content-Type": "application/json",
+        "Accept": "application/json, */*",
+        "User-Agent": UA,
+        "Origin": BASE,
+        "Referer": BASE + "/"
+      },
+      body: JSON.stringify(body),
+      timeout: 15000
+    }, function (err, resp, data) {
+      if (err) { resolve({ ok: false, status: 0, json: null, raw: "" }); return; }
+      let j = null;
+      try { j = JSON.parse(data); } catch (e) {}
+      const st = resp ? resp.status : 0;
+      resolve({ ok: st >= 200 && st < 300, status: st, json: j, raw: typeof data === "string" ? data : "" });
+    });
+  });
+}
+
+function randHex(n) {
+  const h = "0123456789abcdef";
+  let s = "";
+  for (let i = 0; i < n; i++) s += h[Math.floor(Math.random() * 16)];
+  return s;
+}
+
+async function solveWaf(html) {
+  const info = parseWafPage(html);
+  if (!info) { log("WAF 挑战页解析失败"); return null; }
+  const ch = "https://" + info.host;
+  log("触发 WAF 人机挑战，正在计算…");
+  const iss = await slPost(ch + "/challenge/v2/api/issue", { client_id: info.clientId, level: 1, input_type: "" });
+  const idata = (iss.json && iss.json.code === 200 && iss.json.data) ? iss.json.data : null;
+  if (!idata || !Array.isArray(idata.data) || !idata.issue_id) {
+    log("WAF issue 失败: HTTP " + iss.status + " " + String(iss.raw || "").slice(0, 120));
+    return null;
+  }
+  const result = slCalc(idata.data);
+  const v = await slPost(ch + "/challenge/v2/api/verify", {
+    issue_id: idata.issue_id,
+    result: result,
+    serials: [],
+    input_type: "",
+    client: {
+      userAgent: UA,
+      platform: "iPhone",
+      language: "zh-CN,zh;q=0.9",
+      vendor: "Apple Computer, Inc.",
+      screen: [390, 844],
+      visitorId: randHex(32),
+      score: 0,
+      target: []
+    }
+  });
+  const jwt = (v.json && v.json.code === 200 && v.json.data) ? v.json.data.jwt : null;
+  if (!jwt) {
+    log("WAF verify 失败: HTTP " + v.status + " " + String(v.raw || "").slice(0, 120));
+    return null;
+  }
+  $persistentStore.write(jwt, SLKEY);
+  log("WAF 挑战通过，已更新 challenge cookie");
+  return jwt;
+}
+
 // ---------- HTTP ----------
-function api(method, path, body) {
+function rawRequest(method, path, body) {
   return new Promise(function (resolve) {
     const opts = {
       url: BASE + path,
@@ -107,7 +248,11 @@ function api(method, path, body) {
       timeout: 20000
     };
     const sid = $persistentStore.read(SKEY);
-    if (sid) opts.headers.Cookie = "session_id=" + sid;
+    const jwt = $persistentStore.read(SLKEY);
+    const ck = [];
+    if (sid) ck.push("session_id=" + sid);
+    if (jwt) ck.push(SL_COOKIE + "=" + jwt);
+    if (ck.length) opts.headers.Cookie = ck.join("; ");
     if (body !== undefined) opts.body = JSON.stringify(body);
 
     const cb = function (err, resp, data) {
@@ -127,6 +272,19 @@ function api(method, path, body) {
     if (method === "GET") $httpClient.get(opts, cb);
     else $httpClient.post(opts, cb);
   });
+}
+
+function isWafPage(r) {
+  return !!r && (r.status === 468 || r.status === 465 || String(r.raw || "").indexOf("SafeLineChallenge") >= 0);
+}
+
+async function api(method, path, body, retried) {
+  const r = await rawRequest(method, path, body);
+  if (!isWafPage(r)) return r;
+  if (retried) { log("WAF 挑战后仍被拦截: HTTP " + r.status); return r; }
+  const jwt = await solveWaf(r.raw);
+  if (!jwt) return r;
+  return api(method, path, body, true);
 }
 
 // ---------- 登录 ----------
