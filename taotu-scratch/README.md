@@ -54,6 +54,14 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴链接 → 安装。
 3. 积分不足则通知，不做降级购买。
 4. 兑换成功以返回的 `new_expire` 为准，不额外轮询。
 
+## WAF 人机挑战（2026-12-24 起）
+
+站点全站接入了 SafeLine（雷池）动态防护：没带挑战凭证的请求（包括脚本的 `$httpClient`）一律返回 **468** 挑战页。
+
+- 脚本内置了挑战求解：解析 468 页里的 `client_id` 与挑战域名 → `POST /challenge/v2/api/issue` 拿题 → 用与 `calc.wasm` 逐指令等价的纯 JS 计算（Loon 脚本引擎不依赖 WebAssembly）→ `POST /challenge/v2/api/verify` 换 JWT → 写 cookie 复用
+- 挑战凭证存在本机 `$persistentStore`（`taotu_sl_jwt`）；过期或失效再次收到 468 时自动重算，对签到/续期流程透明
+- 验证：issue → calc → verify 得到的凭证在另一台机器的 curl 上同样放行（非 IP 绑定）；`node` 下对 3 万组随机输入与 wasm 输出逐项一致
+
 ## 注意
 
 - 账号密码只存手机端（插件参数 + `$persistentStore`），不上传任何服务器
