@@ -120,7 +120,7 @@ async function withRetry(label, fn, tries, delaysMs) {
 
 function httpGet(url, headers) {
   return new Promise(function (resolve, reject) {
-    $httpClient.get({ url: url, headers: headers || {}, timeout: 20000 }, function (error, response, data) {
+    $httpClient.get({ url: url, headers: headers || {}, timeout: 12000 }, function (error, response, data) {
       if (error) return reject(new Error(error));
       resolve({ status: response.status, body: bodyToString(data) });
     });
@@ -129,7 +129,7 @@ function httpGet(url, headers) {
 
 function httpPost(url, headers, body) {
   return new Promise(function (resolve, reject) {
-    $httpClient.post({ url: url, headers: headers || {}, body: body || "", timeout: 20000 }, function (error, response, data) {
+    $httpClient.post({ url: url, headers: headers || {}, body: body || "", timeout: 12000 }, function (error, response, data) {
       if (error) return reject(new Error(error));
       resolve({ status: response.status, body: bodyToString(data) });
     });
@@ -475,7 +475,7 @@ async function taskShareGameComment(account) {
 // ============ 单个账号 ============
 async function signAccount(account) {
   // 时间预算：多账号时单账号不能吃掉全部 timeout（否则被 Loon 强杀，通知都发不出）
-  var budgetMs = parseInt(getEnv("XHH_BUDGET_MS"), 10) || 70000;
+  var budgetMs = parseInt(getEnv("XHH_BUDGET_MS"), 10) || 120000;
   var t0 = Date.now();
   function overBudget() { return (Date.now() - t0) > budgetMs; }
   function elapsedS() { return Math.round((Date.now() - t0) / 1000); }
@@ -633,6 +633,7 @@ async function signAccount(account) {
 
   // 4. 每日任务：只执行 waiting（已 finish 不重复执行）
   var didRunTask = false;
+  var skippedCount = 0;
   var taskResults = [];
   if (enableTasks) {
     log("---- 开始每日任务");
@@ -654,6 +655,7 @@ async function signAccount(account) {
         }
         if (rState === "") log("- ⚠️ 任务状态未知，按未完成处理: " + runner.label);
         if (overBudget()) {
+          skippedCount++;
           log("- ⏱️ 已用 " + elapsedS() + "s 超出预算，跳过剩余任务（明日会补跑）");
           taskResults.push("⏱️ " + runner.label + " · 超时跳过（明日补跑）");
           continue;
@@ -669,7 +671,9 @@ async function signAccount(account) {
       taskResults.push("❌ 每日任务 · 异常 " + e.message);
       log("- ❌ 每日任务异常: " + e.message);
     }
-    if (didRunTask) log("---- 每日任务执行完毕"); else log("---- 每日任务已全部完成");
+    if (didRunTask) log("---- 每日任务执行完毕");
+    else if (skippedCount > 0) log("---- 每日任务未执行（超出时间预算，明日补跑）");
+    else log("---- 每日任务已全部完成");
   }
 
   // 5. 结算：轮询任务状态直到没有 waiting（最多 3 次），最后一次结果同时用于
@@ -771,11 +775,17 @@ async function signAccount(account) {
   var gainLine;
   if (gainParts.length) {
     gainLine = "📈 今日获得: " + gainParts.join(" / ");
-  } else if (diffOk || tasks.all.length) {
+  } else if (diffOk || (tasks.all.length && !skippedCount && !signFailed && !didRunTask)) {
+    // 有数据、且没有任何跳过/失败 → 才是真的"今日已全部完成"
     gainLine = "📈 今日获得: 无新增（已全部完成）";
-  } else {
-    // 没有任何可用数据（接口全失败）时不要谎报"已完成"
+  } else if (skippedCount > 0) {
+    gainLine = "📈 今日获得: 未知（本轮超时未执行）";
+  } else if (signFailed) {
+    gainLine = "📈 今日获得: 未知（签到失败，接口数据不可用）";
+  } else if (!tasks.all.length) {
     gainLine = "📈 今日获得: 未知（接口数据不可用）";
+  } else {
+    gainLine = "📈 今日获得: 未知";
   }
   log(gainLine);
 

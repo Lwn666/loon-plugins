@@ -47,6 +47,10 @@ function run(scenario) {
       $notification: { post: (title, sub, body) => notes.push({ title, sub, body }) },
       $done: () => { done = true; },
     };
+    if (scenario.budget) {
+      const origRead = ctx.$persistentStore.read;
+      ctx.$persistentStore.read = (k) => (k === 'XHH_BUDGET_MS' ? String(scenario.budget) : origRead(k));
+    }
     ctx.$httpClient = {
       get(opts, cb) {
         handle('GET', opts.url, opts.body || '', cb);
@@ -178,6 +182,16 @@ function check(name, cond, extra) {
     check('6 签名: 默认请求自建签名服务', hkeyUrl.startsWith('https://sub.lwn666.dpdns.org/hkey'), hkeyUrl.slice(0, 80));
     check('6 签名: 业务请求用服务返回的 nonce', /nonce=NONCE_SVC/.test(stateUrl), stateUrl.slice(0, 160));
     check('6 签名: 业务请求带 _rnd', /_rnd=14:ABCDEF/.test(stateUrl));
+  }
+
+  // 场景 7：时间预算耗尽（复现 12-25 08:00 超时日志）→ 任务被跳过时不能报「全部完成」
+  {
+    const r = await run({ budget: 1, signErr: true, failCount: { sign_state: 99 } });
+    const all = r.logs.join('\n');
+    check('7 超预算: 不再出现"每日任务已全部完成"', !/每日任务已全部完成/.test(all));
+    check('7 超预算: 明确写出未执行（超出时间预算）', /每日任务未执行（超出时间预算/.test(all));
+    check('7 超预算: 今日获得不报"无新增（已全部完成）"', !/无新增（已全部完成）/.test(all));
+    check('7 超预算: 今日获得写明超时未执行', /未知（本轮超时未执行）/.test(all), all.split('\n').filter(l => l.includes('今日获得')).join(' | '));
   }
 
   const failed = results.filter(x => !x.ok);
