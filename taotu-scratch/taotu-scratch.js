@@ -180,23 +180,31 @@ function jarCookie(jar) {
   Object.keys(jar).forEach(function (k) { if (jar[k]) out.push(k + "=" + jar[k]); });
   return out.join("; ");
 }
+function splitSetCookie(sc) {
+  if (Array.isArray(sc)) sc = sc.join("\n");
+  const out = [];
+  String(sc || "").split(/\n+/).forEach(function (chunk) {
+    // 有的运行环境把多条 Set-Cookie 用 ", " 拼成一行；按「逗号 + 下一个 name=」切，跳过 Expires=Wed, 21 Oct ... 里的逗号
+    chunk.split(/,\s*(?=[A-Za-z0-9_\-]+=)/).forEach(function (p) { out.push(p); });
+  });
+  return out;
+}
+
 function mergeSetCookie(h) {
   try {
-    let sc = (h && (h["set-cookie"] || h["Set-Cookie"])) || "";
-    if (Array.isArray(sc)) sc = sc.join("\n");
-    sc = String(sc);
+    const sc = (h && (h["set-cookie"] || h["Set-Cookie"])) || "";
     if (!sc) return;
     const jar = readJar();
-    let changed = false;
-    sc.split(/\n+/).forEach(function (line) {
+    const changed = [];
+    splitSetCookie(sc).forEach(function (line) {
       const m = line.match(/^\s*([^=;\s]+)=([^;\n]*)/);
       if (!m) return;
       const name = m[1], val = m[2];
       if (!/^sl/i.test(name)) return;   // 只收 SafeLine 的 cookie（session_id 单独管）
       if (!val) return;                  // 服务端会回写空值（如 sl_jwt_sign=），不能拿它覆盖
-      if (jar[name] !== val) { jar[name] = val; changed = true; }
+      if (jar[name] !== val) { jar[name] = val; changed.push(name); }
     });
-    if (changed) writeJar(jar);
+    if (changed.length) { writeJar(jar); log("WAF cookie: " + changed.join(", ")); }
   } catch (e) {}
 }
 
