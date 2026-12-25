@@ -62,6 +62,7 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴链接 → 安装。
 - 站点繁忙/新会话还会返回 **465 排队页**（等待室）：脚本用响应下发的 `sl-waiting-*` cookie 轮询 `/.safeline/api/waiting/query`（每 3 秒，最多约 2 分钟）直到放行，再重发原请求
 - SafeLine 的 cookie（`sl-challenge-jwt`、`sl-waiting-*`、`sl_jwt_*` 等）统一存本机 `$persistentStore` 的 `taotu_sl_jar`；失效收到 468 / 465 时自动重算或重排，对签到/续期流程透明（第二次运行直接复用，无挑战无排队）
 - 验证：issue → calc → verify 得到的凭证在另一台机器的 curl 上同样放行（非 IP 绑定）；`node` 下对 3 万组随机输入与 wasm 输出逐项一致；真实站点跑通 468 → 465 排队 → 放行 → 应用层返回
+- 注意：多个 `Set-Cookie` 在不同运行环境可能是多行、数组或 `, ` 拼成一行，cookie 罐按「逗号 + 下一个 `name=`」切分（跳过 `Expires=Wed, 21 Oct ...` 里的逗号），否则 `sl-waiting-session` 会漏掉、排队查询报 `Error occurred when extracting params`
 
 ## 注意
 
