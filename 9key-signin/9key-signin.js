@@ -1,5 +1,5 @@
 /*!
- * 9key-signin.js — Loon cron / generic 脚本（9key.cc 每日签到）
+ * 9key-signin.js — Loon cron 脚本（9key.cc 每日签到）
  *
  * 接口（2026-12-31 抓包实测）：
  *   状态   GET  /api/free-token/checkin          → data.checked_today / streak / month_days / enabled / welfare_suspended …
