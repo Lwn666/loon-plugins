@@ -16,7 +16,7 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 
 1. 装插件（`[Mitm]` 会自动加 `9key.cc`，需开启 MITM 并信任证书）
 2. 用 Safari 打开一次 `9key.cc`（保持登录）→ 收到「9key 凭证已捕获」即完成
-3. 之后默认每天 **08:05** 自动签到；也可在 Loon 首页脚本页点「9key立即签到」手动跑一次
+3. 之后默认每天 **08:05** 自动签到（只保留定时入口，不设手动脚本）
 
 凭证（JWT）约 **7 天**有效。收到「登录已过期」通知后，重新登录一次 `9key.cc` 即自动刷新。
 
@@ -52,7 +52,7 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 
 ```
 9key-capture.js   http-request ：访问 9key.cc/api/* 时截获 Authorization Bearer JWT 存本机
-9key-signin.js    cron/generic：查状态 → 取滑块题 → 纯 JS 解码 PNG 解滑块 → POST 签到 → 推送
+9key-signin.js    cron：查状态 → 取滑块题 → 纯 JS 解码 PNG 解滑块 → POST 签到 → 推送
 ```
 
 ### 滑块怎么解的
