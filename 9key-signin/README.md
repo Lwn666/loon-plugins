@@ -1,0 +1,90 @@
+# 9key 每日签到（Loon 插件）
+
+9key（`9key.cc`，Token 源头交易市场）每日免费额度签到。
+
+> 打开一次 `9key.cc`（已登录）自动捕获登录令牌 → 之后每天定时自动解滑块签到 → 推送结果。
+
+## 安装
+
+```
+https://raw.githubusercontent.com/Lwn666/loon-plugins/main/9key-signin/9key-signin.plugin
+```
+
+Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
+
+## 使用
+
+1. 装插件（`[Mitm]` 会自动加 `9key.cc`，需开启 MITM 并信任证书）
+2. 用 Safari 打开一次 `9key.cc`（保持登录）→ 收到「9key 凭证已捕获」即完成
+3. 之后默认每天 **08:05** 自动签到；也可在 Loon 首页脚本页点「9key立即签到」手动跑一次
+
+凭证（JWT）约 **7 天**有效。收到「登录已过期」通知后，重新登录一次 `9key.cc` 即自动刷新。
+
+## 参数
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| 签到时间 | `5 8 * * *` | 5 段 cron，默认每天 08:05 |
+| 凭证自动捕获 | 开 | 访问 `9key.cc` 接口时截获 `Authorization: Bearer <JWT>` |
+| 捕获时通知 | 开 | 仅首次捕获时推送提醒，后续静默刷新 |
+| 调试模式 | 关 | 输出详细日志（Loon 日志面板） |
+
+## 接口（2026-12-31 抓包实测）
+
+| 用途 | 方法与路径 | 说明 |
+|---|---|---|
+| 签到状态 | `GET /api/free-token/checkin` | `data.checked_today` / `streak` / `month_days` / `enabled` / `welfare_suspended` |
+| 滑块题 | `GET /api/captcha/challenge?scene=checkin` | `data.method=slider`，`slider={id,image,piece,y,width,height,piece_size,expires_in}` |
+| 签到 | `POST /api/free-token/checkin` | body `{"slider":{"captcha_id":"…","x":123.4,"track":[{"x":0,"y":0,"t":0},…]}}` |
+
+认证：`Authorization: Bearer <JWT>`（站点 `localStorage['auth-token']`，`iat→exp` 7 天）。
+
+返回语义：
+
+| 返回 | 含义 |
+|---|---|
+| `success:true` + `data`（与状态同形） | 签到成功 |
+| `{"success":false,"message":"今天已经打过卡了"}` | 今日已签（幂等） |
+| `{"success":false,"message":"拼图未对准，请重试","data":{"captcha_error":"mismatch"}}` | 滑块答案不对（脚本换新题重试） |
+| `{"success":false,"message":"请先完成滑块验证","data":{"captcha_error":"required"}}` | 没带滑块答案 / 未验证 |
+
+## 实现
+
+```
+9key-capture.js   http-request ：访问 9key.cc/api/* 时截获 Authorization Bearer JWT 存本机
+9key-signin.js    cron/generic：查状态 → 取滑块题 → 纯 JS 解码 PNG 解滑块 → POST 签到 → 推送
+```
+
+### 滑块怎么解的
+
+站点滑块是自制拼图：`slider.image`（320×160 背景 PNG，缺口被压暗）+ `slider.piece`（52×52 透明拼块 PNG）+ `slider.y`（缺口所在行）。
+
+Loon 沙箱（JavaScriptCore）没有 canvas / atob，脚本里自带了一份**纯 JS 的 PNG 解码器**（inflate + 反滤波，支持 8-bit RGB/RGBA 非隔行 PNG）：
+
+1. base64 解码两张 PNG → inflate → Paeth 等 5 种滤波还原像素
+2. 取拼块 alpha>200 的像素作为形状掩膜
+3. 把掩膜放到背景图上从 `cx=0` 滑到 `width-piece_size`，累加掩膜位置的亮度，**最暗处**即缺口左边缘 `x`（实测沙箱里解码 320×160 约 60ms，求解 < 10ms）
+4. 生成 ease-out + 抖动的人类拖动轨迹 `track`，POST 提交
+
+滑块错一次会换新题（`captcha_id` 变），脚本最多自动重试 3 次；遇到非 slider（如 aliyun/turnstile）会提醒手动签到，不硬闯。
+
+### 安全
+
+- 签到按自然日幂等，重复提交只会返回「今天已经打过卡了」
+- 凭证只存本机 `$persistentStore`，不进日志、不进通知、不进仓库
+- 只对 `9key.cc` 自己的接口，仅用到账号本人的登录令牌
+
+## 验证记录（2026-12-31）
+
+| 项目 | 结果 |
+|---|---|
+| 抓包（Loon capture 121） | 拿到 `GET/POST /api/free-token/checkin`、`GET /api/captcha/challenge?scene=checkin` 与 `Authorization: Bearer` 头 |
+| 纯 JS PNG 解码（Loon 沙箱 `loon_script_run`） | 背景 320×160 耗时 ~57ms、拼块 ~4ms，解出 `x=147`（与 PIL/Python 参考实现一致） |
+| 滑块答案是否被服务端接受 | Python 侧多轮用同一算法 POST：答案被接受时返回「今天已经打过卡了」；故意错答返回「拼图未对准，请重试」 |
+| Loon 沙箱端到端（今天已签，走强制滑块路径） | `slider x=156` → POST → 「今天已经打过卡了」，说明沙箱内解码+求解+提交链路通 |
+| Loon 沙箱查状态路径 | 打印 `✅ 今日已签到 连续 1 天，本月 1 天` |
+| 未签到→签到成功 分支 | **未验证**（当天已签，服务端不发奖励；等次日 08:05 首跑或手动触发确认） |
+
+## 更新日志
+
+- 2026-12-31 初版：抓包定位签到/滑块接口，实现纯 JS PNG 解码解滑块 + cron 定时签到 + 凭证自动捕获
