@@ -17,6 +17,7 @@
 | [Readify 阅读签到](https://github.com/Lwn666/loon-plugins/tree/main/readify-signin) | Readify 阅读 App 7天挑战每日自动签到并领取本轮奖励。打开App自动捕获token 定时静默执行并推送结果 | 签到,阅读,工具 |
 | [什么值得买 每日签到](https://github.com/Lwn666/loon-plugins/tree/main/smzdm-signin) | 什么值得买（SMZDM）每日自动签到。打开 App 自动捕获 Cookie，无需手动填写；每天定时签到并推送结果，支持多账号与手动触发。 | 签到,什么值得买,SMZDM |
 | [SeekAi 签到助手](https://github.com/Lwn666/loon-plugins/tree/main/seekai-signin) | SeekAi(new-api) 每日签到：打开 seekai.cc 时自动检测并签到 点一次人机验证即完成 结果推送通知 | 签到,SeekAi,工具 |
+| [9key 每日签到](https://github.com/Lwn666/loon-plugins/tree/main/9key-signin) | 9key.cc 每日免费额度签到：打开站点自动捕获登录令牌，定时自动解滑块签到并推送结果。 | 签到,9key,工具 |
 | [淘图社区 签到+自动续期](https://github.com/Lwn666/loon-plugins/tree/main/taotu-scratch) | EmbyPulse 社区（ue2.taotu.ink）每日自动签到；会员剩余天数不足时自动用积分兑换月卡续期；站点开启刮刮乐时可一并自动刮。账号密码只存手机端。 | 签到 |
 | [小黑盒自动签到](https://github.com/Lwn666/loon-plugins/tree/main/xiaoheihe-signin) | 小黑盒每日自动签到+每日任务（分享帖子/游戏详情/游戏评价）。自动捕获 Cookie，无需手动填。支持多账号，每天 08:00 自动执行。 | 签到,小黑盒,H币 |
 | [Ying 签到与积分续期](https://github.com/Lwn666/loon-plugins/tree/main/ying-signin) | 账号密码登录 每日签到 积分会员续期；无需 MITM；本地缓存会话；兑换不确定时阻止重复扣费 | 签到 |
