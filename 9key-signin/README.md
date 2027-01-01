@@ -83,7 +83,16 @@ Loon 沙箱（JavaScriptCore）没有 canvas / atob，脚本里自带了一份**
 | 滑块答案是否被服务端接受 | Python 侧多轮用同一算法 POST：答案被接受时返回「今天已经打过卡了」；故意错答返回「拼图未对准，请重试」 |
 | Loon 沙箱端到端（今天已签，走强制滑块路径） | `slider x=156` → POST → 「今天已经打过卡了」，说明沙箱内解码+求解+提交链路通 |
 | Loon 沙箱查状态路径 | 打印 `✅ 今日已签到 连续 1 天，本月 1 天` |
-| 未签到→签到成功 分支 | **未验证**（当天已签，服务端不发奖励；等次日 08:05 定时首跑确认） |
+| 未签到→签到成功 分支 | ✅ 已验证：2027-01-01 08:05 定时首跑，日志 `slider x=114 y=51 ps=52` → `✅ 签到成功`；回查 `checked_today=true today=20270101 dates=[20270101] streak=1 month_days=1` |
+
+### 跨天首跑记录（2027-01-01）
+
+```
+[9key] slider x=114 y=51 ps=52 id=znZ7o2PUfiWMe9n4UcfQ325yhZn7JbRt
+9key 签到 | ✅ 签到成功 | 连续 1 天，本月 1 天
+```
+
+跨月（12-31 → 01-01）后 `streak` 与 `month_days` 都从 1 重新计数（`period=month, count_mode=streak`）。
 
 ## 更新日志
 
