@@ -1,5 +1,5 @@
 #!name=9key 每日签到
-#!desc=9key.cc 每日免费额度签到：打开站点自动捕获登录令牌 定时自动解滑块签到并推送结果
+#!desc=9key.cc 每日免费额度签到：打开站点自动捕获登录令牌 定时自动解滑块签到并推送结果 支持多账号
 #!author=Lwn666
 #!homepage=https://github.com/Lwn666/loon-plugins/blob/main/9key-signin/README.md
 #!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/9key.png
@@ -29,6 +29,11 @@
 # 【凭证】无需手填：登录令牌从站内请求头自动捕获。约 7 天过期，
 #         收到「登录已过期」通知后重新登录一次 9key.cc 即可刷新。
 #
+# 【多账号】JWT 里带 uid，捕获脚本按 uid 去重存（最多 10 个账号）。
+#         在同一浏览器切换登录另一个 9key 账号并打开站点即自动追加；
+#         定时签到逐个账号执行（间隔 0.9s），结果合并一条通知推送。
+#         也可在参数「手动令牌」里每行填一个 JWT 兜底。
+#
 # 【安全】签到按自然日幂等，重复提交只会返回「今天已经打过卡了」。
 #         滑块验证是站点对本站接口的正常校验，脚本只在本机、仅对你的账号执行。
 # ============================================================
@@ -36,7 +41,8 @@
 [Argument]
 CRONEXP=input,"5 8 * * *",tag=签到时间,desc=默认每天08:05执行 可自行更改
 CAPTURE_ENABLE=switch,true,tag=凭证自动捕获,desc=打开9key.cc时自动更新登录令牌
-NOTICE=switch,true,tag=捕获时通知,desc=首次捕获凭证时推送提醒
+NOTICE=switch,true,tag=捕获时通知,desc=捕获到新账号时推送提醒
+TOKEN=input,"",tag=手动令牌(可选),desc=自动捕获失效时的兜底 多账号换行分隔
 DEBUG=switch,false,tag=调试模式,desc=输出详细日志
 
 [Script]
@@ -44,7 +50,7 @@ DEBUG=switch,false,tag=调试模式,desc=输出详细日志
 request if ${url} ~= /^https:\/\/9key\.cc\/api\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/9key-signin/9key-capture.js", {${NOTICE}, ${DEBUG}}) with tag="9key凭证捕获", timeout=20, enable=${CAPTURE_ENABLE}
 
 # 定时签到（cron 表达式来自参数）
-cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/9key-signin/9key-signin.js", {${DEBUG}}) with tag="9key自动签到", timeout=60, enable=true
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/9key-signin/9key-signin.js", {${TOKEN}, ${DEBUG}}) with tag="9key自动签到", timeout=120, enable=true
 
 [Mitm]
 hostname = 9key.cc
