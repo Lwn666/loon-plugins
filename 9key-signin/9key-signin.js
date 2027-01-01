@@ -9,10 +9,16 @@
  *          滑块不对 {"success":false,"message":"拼图未对准，请重试","data":{"captcha_error":"mismatch","captcha_method":"slider"}}
  *   认证   Authorization: Bearer <JWT>（站点 localStorage 的 auth-token，iat→exp 7 天）
  *          由 9key-capture.js 打开站点时自动捕获，存本机。
+ *   登录   GET  /api/captcha/challenge?scene=login → 滑块题（与签到同形）
+ *          POST /api/auth/login  body {account,password,remember,slider:{captcha_id,x,track}}
+ *          → success:true + data.token（JWT，7 天）；data.require_2fa=true 则需二次验证
+ *          账号密码存本机 9key_creds（每行：邮箱 密码 [uid]），令牌失效时自动重新登录续期。
  *
- * 流程：读凭证 → 查状态（已签则结束）→ 取滑块题 → 纯 JS 解 PNG + 找缺口 x → 生成拖动轨迹 → POST → 推送。
+ * 流程：读凭证 → 查状态（已签则结束）→ 未签/令牌失效则取滑块题
+ *       → 纯 JS 解 PNG + 找缺口 x → 生成拖动轨迹 → POST 签到（或登录换新令牌）→ 推送。
  * 滑块：背景图缺口偏暗，用拼块 alpha 形状做掩膜，在背景图上滑窗求亮度最小处即缺口左边缘 x。
  * 幂等：签到按自然日唯一，重复提交只会返回「今天已经打过卡了」。
+ * 网络：$httpClient 报错或 status 0 时自动重试 2 次（间隔 0.6s/1.2s）。
  */
 (function () {
   'use strict';
@@ -22,6 +28,7 @@
   var TIMEOUT = 15000;                 // $httpClient timeout 单位毫秒
   var K_TOKEN = '9key_at';               // 旧版单账号 key（兼容）
   var K_ACCOUNTS = '9key_accounts';      // 多账号：每行一个 JWT
+  var K_CREDS = '9key_creds';            // 账号密码：每行「邮箱 密码 [uid]」
   var K_LAST = '9key_last_ok';
   var UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1';
 
@@ -32,7 +39,7 @@
     else if (typeof $argument === 'string' && $argument) { try { P = JSON.parse($argument); } catch (e) { P = null; } }
   } catch (e) { P = null; }
   if (!P) P = {};
-  var POS = ['TOKEN', 'DEBUG'];         // 与 .plugin 里 script 参数顺序一致
+  var POS = ['TOKEN', 'CREDS', 'DEBUG'];         // 与 .plugin 里 script 参数顺序一致
 
   function arg(k) {
     if (P && typeof P === 'object') {
@@ -76,8 +83,8 @@
     return d.getFullYear() + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
   }
 
-  /* ---------- HTTP ---------- */
-  function http(method, path, body, token) {
+  /* ---------- HTTP（单次请求） ---------- */
+  function httpOnce(method, path, body, token) {
     return new Promise(function (resolve) {
       var headers = { accept: 'application/json', 'x-lang': 'zh-CN', referer: BASE + '/', origin: BASE, 'user-agent': UA };
       if (token) headers.authorization = 'Bearer ' + token;
@@ -92,6 +99,22 @@
       };
       if (method === 'POST') $httpClient.post(opts, cb); else $httpClient.get(opts, cb);
     });
+  }
+
+  /* ---------- HTTP（网络异常自动重试：err 或 status 0，最多 retries 次，退避 0.6s/1.2s） ---------- */
+  async function http(method, path, body, token, retries) {
+    var n = (retries === undefined) ? 2 : retries;
+    var last = null;
+    for (var i = 0; i <= n; i++) {
+      last = await httpOnce(method, path, body, token);
+      var netErr = !!last.err || last.status === 0;
+      if (!netErr) return last;
+      if (i < n) {
+        log('网络异常，重试 ' + (i + 1) + '/' + n + '：' + (last.err || ('HTTP ' + last.status)) + ' ' + path);
+        await sleep(600 * (i + 1));
+      }
+    }
+    return last;
   }
 
   /* ---------- base64 / JWT ---------- */
@@ -324,6 +347,99 @@
     console.log(TITLE + ' | ' + sub + ' | ' + msg);
   }
 
+  /* ---------- 账号密码 & 自动登录 ---------- */
+  function loadCreds() {
+    var list = [], seen = {};
+    function addLines(text) {
+      String(text || '').split(/\n|\\n/).forEach(function (line) {
+        line = String(line || '').trim();
+        if (!line || line.charAt(0) === '#') return;
+        var p = line.split(/\s+/);
+        if (p.length < 2) return;
+        var key = p[0].toLowerCase();
+        if (seen[key]) return;
+        seen[key] = 1;
+        list.push({ email: p[0], password: p[1], uid: p[2] || '' });
+      });
+    }
+    addLines(arg('CREDS'));        // 插件参数「账号密码」（可选，优先生效）
+    addLines(readStore(K_CREDS));  // 本机存储
+    return list;
+  }
+  function saveCreds(list) {
+    var lines = (list || []).map(function (c) {
+      return c.email + ' ' + c.password + (c.uid ? ' ' + c.uid : '');
+    });
+    writeStore(K_CREDS, lines.join('\n'));
+  }
+
+  /* 账号密码换新 JWT（登录滑块与签到同款解法）；成功则写回存储供后续复用 */
+  async function loginByPassword(email, password) {
+    var lastMsg = '';
+    for (var i = 0; i < 3; i++) {
+      var ch = await http('GET', '/api/captcha/challenge?scene=login', null, null);
+      if (ch.err) { lastMsg = '网络错误：' + ch.err; await sleep(500); continue; }
+      var cj = ch.json && ch.json.data;
+      if (!cj || !cj.method) { lastMsg = '登录验证码加载失败（HTTP ' + ch.status + '）'; await sleep(500); continue; }
+      if (cj.method !== 'slider' || !cj.slider) return { fail: true, msg: '登录改用 ' + cj.method + ' 验证' };
+      var sl = cj.slider;
+      var x = solveSlider(sl);
+      log('登录滑块 x=' + x + ' id=' + sl.id);
+      if (x < 0) { lastMsg = '滑块识别失败'; await sleep(400); continue; }
+      var body = {
+        account: email,
+        password: password,
+        remember: true,
+        slider: { captcha_id: sl.id, x: Math.round(x * 10) / 10, track: makeTrack(x) }
+      };
+      var res = await http('POST', '/api/auth/login', body, null);
+      if (res.err) { lastMsg = '网络错误：' + res.err; await sleep(500); continue; }
+      var j = res.json || {};
+      if (j.success) {
+        var d = j.data || {};
+        if (d.require_2fa) return { twofa: true };
+        var tok = d.token || j.token || '';
+        if (!tok) return { fail: true, msg: '登录响应无 token' };
+        return { ok: true, token: tok };
+      }
+      var msg = String(j.message || ('HTTP ' + res.status));
+      lastMsg = msg;
+      var ce = j.data && j.data.captcha_error;
+      if (!ce) return { fail: true, msg: msg };
+      log('登录验证被拒: ' + ce + ' / ' + msg);
+      await sleep(450 + Math.floor(Math.random() * 400));
+    }
+    return { fail: true, msg: lastMsg };
+  }
+
+  /* 登录成功后写回：K_ACCOUNTS 按 uid 覆盖，并把 uid 补进 9key_creds */
+  function saveLoginToken(acc, token) {
+    var info = jwtInfo(token) || {};
+    var uid = info.uid ? String(info.uid) : '';
+    var lines = readStore(K_ACCOUNTS).split('\n').filter(function (t) { return String(t || '').trim(); });
+    var out = [], replaced = false;
+    lines.forEach(function (t) {
+      t = t.trim();
+      var q = jwtInfo(t);
+      var id = q && q.uid ? String(q.uid) : '';
+      if (uid && id === uid) { out.push(token); replaced = true; } else if (t !== token) out.push(t);
+    });
+    if (!replaced) out.push(token);
+    writeStore(K_ACCOUNTS, out.join('\n'));
+    writeStore(K_TOKEN, token);
+    if (uid) {
+      acc.uid = uid;
+      if (acc.email) {
+        var creds = loadCreds(), changed = false;
+        creds.forEach(function (c) {
+          if (c.email === acc.email && c.uid !== uid) { c.uid = uid; changed = true; }
+        });
+        if (changed) saveCreds(creds);
+      }
+    }
+    return uid;
+  }
+
   /* ---------- 签到尝试 ---------- */
   async function attempt(token) {
     var lastMsg = '';
@@ -357,32 +473,48 @@
     return { fail: true, msg: lastMsg };
   }
 
-  /* ---------- 账号列表（多账号） ---------- */
+  /* ---------- 账号列表（多账号）：密码账号优先匹配已有令牌 ---------- */
   function loadAccounts() {
-    var list = [], seen = {};
+    var tokens = [], seenTok = {};
     function add(tok) {
       tok = String(tok || '').trim();
       if (!tok || tok.length < 40 || tok.split('.').length !== 3) return;
       var p = jwtInfo(tok);
       var uid = p && p.uid ? String(p.uid) : '';
       var key = uid ? ('uid:' + uid) : ('tok:' + tok.slice(-12));
-      if (seen[key]) return;
-      seen[key] = 1;
-      list.push({ token: tok, uid: uid });
+      if (seenTok[key]) return;
+      seenTok[key] = 1;
+      tokens.push({ token: tok, uid: uid });
     }
     String(arg('TOKEN') || '').split(/\n|\\n/).forEach(add);   // 手动令牌（可选）
-    readStore(K_ACCOUNTS).split('\n').forEach(add);            // 自动捕获的账号
-    if (!list.length) add(readStore(K_TOKEN));                // 兼容旧版单账号
+    readStore(K_ACCOUNTS).split('\n').forEach(add);            // 自动捕获 / 登录保存的令牌
+    if (!tokens.length) add(readStore(K_TOKEN));               // 兼容旧版单账号
+
+    var tokByUid = {};
+    tokens.forEach(function (t) { if (t.uid) tokByUid[t.uid] = t.token; });
+
+    var list = [], seen = {};
+    loadCreds().forEach(function (c) {
+      var key = c.uid ? ('uid:' + c.uid) : ('mail:' + c.email);
+      if (seen[key]) return;
+      seen[key] = 1;
+      list.push({
+        email: c.email, password: c.password, uid: c.uid,
+        token: c.uid ? (tokByUid[c.uid] || '') : ''
+      });
+    });
+    tokens.forEach(function (t) {
+      var key = t.uid ? ('uid:' + t.uid) : ('tok:' + t.token.slice(-12));
+      if (seen[key]) return;
+      seen[key] = 1;
+      list.push({ token: t.token, uid: t.uid });
+    });
     return list;
   }
 
   /* ---------- 单账号签到 ---------- */
-  async function signOne(acc) {
+  async function statusOrSign(acc) {
     var token = acc.token;
-    var info = jwtInfo(token);
-    if (info && info.exp && info.exp * 1000 < Date.now()) return { ok: false, expired: true };
-    if (DEBUG) log('token ok, exp=' + (info && info.exp ? new Date(info.exp * 1000).toISOString() : '?'));
-
     var st = await http('GET', '/api/free-token/checkin', null, token);
     if (st.err) return { ok: false, net: st.err };
     if (st.status === 401) return { ok: false, auth: true };
@@ -412,14 +544,41 @@
     return { ok: false, msg: r.msg || '未知错误' };
   }
 
+  /* 令牌缺失/过期/被拒 → 有密码就自动登录换新 JWT 再签 */
+  async function signOne(acc) {
+    var info = acc.token ? jwtInfo(acc.token) : null;
+    var tokenDead = !acc.token || !!(info && info.exp && info.exp * 1000 < Date.now());
+    if (!tokenDead) {
+      if (DEBUG) log('token ok, exp=' + (info && info.exp ? new Date(info.exp * 1000).toISOString() : '?'));
+      var r0 = await statusOrSign(acc);
+      if (!r0.auth) return r0;
+      if (!acc.password) return r0;
+      log('令牌已失效，改用账号密码登录 uid=' + (acc.uid || '?'));
+    }
+    if (!acc.password) return { ok: false, expired: true };
+    var lr = await loginByPassword(acc.email, acc.password);
+    if (!lr.ok) {
+      if (lr.twofa) return { ok: false, twofa: true };
+      return { ok: false, loginFail: true, msg: lr.msg || '登录失败' };
+    }
+    saveLoginToken(acc, lr.token);
+    acc.token = lr.token;
+    log('账号密码登录成功 uid=' + (acc.uid || '?') + '（令牌已更新）');
+    var r = await statusOrSign(acc);
+    if (r.auth) return { ok: false, auth: true };
+    return r;
+  }
+
   function detail(r) {
     if (r.ok) {
       var t = '';
       if (r.streak || r.monthDays) t = '连续 ' + (r.streak || 0) + ' 天' + (r.monthDays ? '，本月 ' + r.monthDays + ' 天' : '');
       return t || (r.msg || '已完成');
     }
-    if (r.expired) return '请打开 9key.cc 重新登录（令牌约 7 天有效）';
+    if (r.expired) return '请打开 9key.cc 重新登录（未配置账号密码）';
     if (r.auth) return '请打开 9key.cc 重新登录';
+    if (r.twofa) return '登录需要两步验证，请手动登录一次 9key.cc';
+    if (r.loginFail) return '自动登录失败：' + (r.msg || '未知错误');
     if (r.manual) return '站点改用 ' + r.method + ' 验证，请打开 9key.cc 手动签到';
     if (r.net) return '网络错误：' + r.net;
     if (r.disabled) return '站点未开启签到';
@@ -440,6 +599,8 @@
     } else if (total === 1) {
       var r0 = failList[0];
       if (r0.expired || r0.auth) sub = '🔑 登录已失效';
+      else if (r0.twofa) sub = '⚠️ 需要两步验证';
+      else if (r0.loginFail) sub = '❌ 自动登录失败';
       else if (r0.manual) sub = '⚠️ 需要人工验证';
       else if (r0.net) sub = '⚠️ 查询状态失败';
       else if (r0.disabled || r0.suspended) sub = '⏸ 签到不可用';
