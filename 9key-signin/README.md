@@ -20,7 +20,12 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 
 **多账号**：JWT 里带 uid，捕获脚本按 uid 去重存（最多 10 个账号）。在同一浏览器里登出、登录另一个 9key 账号再打开一次 `9key.cc`，就会自动追加；定时任务逐个账号执行（间隔 0.9s），结果合并成一条通知推送。也可以在插件参数「手动令牌」里每行填一个 JWT 兜底。
 
-凭证（JWT）约 **7 天**有效。收到「登录已过期」通知后，重新登录一次 `9key.cc` 即自动刷新。
+凭证（JWT）约 **7 天**有效。两种续期方式：
+
+- **自动**：在插件参数「账号密码」里每行填 `邮箱 密码`（或写入本机 `$persistentStore` 的 `9key_creds`），令牌过期或接口返回 401 时脚本自动取登录滑块题 → `POST /api/auth/login` 换新 JWT，按 uid 回写存储后继续签到；账号开启两步验证时该账号会提示需手动登录。
+- **手动**：重新登录一次 `9key.cc`，捕获脚本自动更新令牌。
+
+网络异常（`$httpClient` 报错 / status 0）时自动重试 2 次（间隔 0.6s、1.2s），仍失败才报网络错误。
 
 ## 参数
 
@@ -30,6 +35,7 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 | 凭证自动捕获 | 开 | 访问 `9key.cc` 接口时截获 `Authorization: Bearer <JWT>` |
 | 捕获时通知 | 开 | 捕获到新账号时推送提醒，同一账号刷新静默 |
 | 手动令牌(可选) | 空 | 自动捕获失效时的兜底，多账号每行一个 JWT |
+| 账号密码(可选) | 空 | 多账号每行「邮箱 密码」；令牌过期/失效时自动登录换新 JWT 并回写。需账号未开两步验证 |
 | 调试模式 | 关 | 输出详细日志（Loon 日志面板） |
 
 ## 接口（2026-12-31 抓包实测）
@@ -39,6 +45,8 @@ Loon → 配置 → 插件 → 右上角 `+` → 粘贴上面的地址。
 | 签到状态 | `GET /api/free-token/checkin` | `data.checked_today` / `streak` / `month_days` / `enabled` / `welfare_suspended` |
 | 滑块题 | `GET /api/captcha/challenge?scene=checkin` | `data.method=slider`，`slider={id,image,piece,y,width,height,piece_size,expires_in}` |
 | 签到 | `POST /api/free-token/checkin` | body `{"slider":{"captcha_id":"…","x":123.4,"track":[{"x":0,"y":0,"t":0},…]}}` |
+| 登录滑块 | `GET /api/captcha/challenge?scene=login` | 与签到滑块同形 |
+| 账号密码登录 | `POST /api/auth/login` | body `{account,password,remember,slider}` → `data.token`（JWT）；`require_2fa` 时需二次验证 |
 
 认证：`Authorization: Bearer <JWT>`（站点 `localStorage['auth-token']`，`iat→exp` 7 天）。
 
@@ -106,3 +114,11 @@ Loon 沙箱（JavaScriptCore）没有 canvas / atob，脚本里自带了一份**
 ## 更新日志
 
 - 2026-12-31 初版：抓包定位签到/滑块接口，实现纯 JS PNG 解码解滑块 + cron 定时签到 + 凭证自动捕获
+- 2027-01-01：多账号支持；账号密码自动登录续期（9key_creds / 插件参数 CREDS）；网络异常重试 2 次（0.6s/1.2s）
+
+### 账号密码登录 & 重试验证（2027-01-01）
+
+- 沙箱实测 5 个账号（lwn1886@gmail.com / 626024060@qq.com / zhuce_id_1@outlook.com / likewise_app@outlook.com / lz0525@vip.qq.com）密码 + 登录滑块 → `POST /api/auth/login` 全部 `success:true`，换到新 JWT（uid 17243 / 18126 / 18066 / 18073 / 18122，exp 7 天），随后 `GET /api/free-token/checkin` 均 200 `checked_today=true`
+- 账号密码已写入本机 `9key_creds`（每行 `邮箱 密码 uid`），回读 5 行且 uid 与已存令牌 uid 一一对应
+- 补丁后完整脚本沙箱实跑：5/5 `今日已签到 · 连续 1 天，本月 1 天`，推送合集一条
+- 重试桩测：第 1、2 次 `timeout` → 第 3 次成功（共 3 次调用，日志 2 条重试）；持续失败 → 重试 2 次后返回 `err=timeout`；正常请求只调用 1 次
