@@ -20,7 +20,8 @@
   var TITLE = '9key 签到';
   var BASE = 'https://9key.cc';
   var TIMEOUT = 15000;                 // $httpClient timeout 单位毫秒
-  var K_TOKEN = '9key_at';
+  var K_TOKEN = '9key_at';               // 旧版单账号 key（兼容）
+  var K_ACCOUNTS = '9key_accounts';      // 多账号：每行一个 JWT
   var K_LAST = '9key_last_ok';
   var UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_6_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1';
 
@@ -31,7 +32,7 @@
     else if (typeof $argument === 'string' && $argument) { try { P = JSON.parse($argument); } catch (e) { P = null; } }
   } catch (e) { P = null; }
   if (!P) P = {};
-  var POS = ['DEBUG'];                  // 与 .plugin 里 script 参数顺序一致
+  var POS = ['TOKEN', 'DEBUG'];         // 与 .plugin 里 script 参数顺序一致
 
   function arg(k) {
     if (P && typeof P === 'object') {
@@ -356,39 +357,45 @@
     return { fail: true, msg: lastMsg };
   }
 
-  /* ---------- 主流程 ---------- */
-  async function main() {
-    var token = readStore(K_TOKEN);
-    if (!token) {
-      notify('❌ 未捕获登录凭证', '请用 Safari 打开 9key.cc 登录一次，插件会自动捕获登录令牌');
-      return;
+  /* ---------- 账号列表（多账号） ---------- */
+  function loadAccounts() {
+    var list = [], seen = {};
+    function add(tok) {
+      tok = String(tok || '').trim();
+      if (!tok || tok.length < 40 || tok.split('.').length !== 3) return;
+      var p = jwtInfo(tok);
+      var uid = p && p.uid ? String(p.uid) : '';
+      var key = uid ? ('uid:' + uid) : ('tok:' + tok.slice(-12));
+      if (seen[key]) return;
+      seen[key] = 1;
+      list.push({ token: tok, uid: uid });
     }
+    String(arg('TOKEN') || '').split(/\n|\\n/).forEach(add);   // 手动令牌（可选）
+    readStore(K_ACCOUNTS).split('\n').forEach(add);            // 自动捕获的账号
+    if (!list.length) add(readStore(K_TOKEN));                // 兼容旧版单账号
+    return list;
+  }
+
+  /* ---------- 单账号签到 ---------- */
+  async function signOne(acc) {
+    var token = acc.token;
     var info = jwtInfo(token);
-    if (info && info.exp && info.exp * 1000 < Date.now()) {
-      notify('🔑 登录已过期', '请打开 9key.cc 重新登录（令牌约 7 天有效）');
-      return;
-    }
+    if (info && info.exp && info.exp * 1000 < Date.now()) return { ok: false, expired: true };
     if (DEBUG) log('token ok, exp=' + (info && info.exp ? new Date(info.exp * 1000).toISOString() : '?'));
 
     var st = await http('GET', '/api/free-token/checkin', null, token);
-    if (st.err) { notify('⚠️ 查询状态失败', '网络错误：' + st.err); return; }
-    if (st.status === 401) { notify('🔑 登录已失效', '请打开 9key.cc 重新登录'); return; }
+    if (st.err) return { ok: false, net: st.err };
+    if (st.status === 401) return { ok: false, auth: true };
     var sj = st.json;
     if (!sj || !sj.success) {
       var sm = (sj && sj.message) || ('HTTP ' + st.status);
-      if (/请先登录|未登录|登录/i.test(sm)) notify('🔑 登录已失效', '请打开 9key.cc 重新登录');
-      else notify('⚠️ 查询签到状态失败', sm);
-      return;
+      if (/请先登录|未登录|登录/i.test(sm)) return { ok: false, auth: true };
+      return { ok: false, msg: sm };
     }
     var d = sj.data || {};
-    if (d.enabled === false) { log('站点未开启签到'); return; }
-    if (d.welfare_suspended) { notify('⏸ 签到已暂停', '站点福利暂停中'); return; }
-
-    if (d.checked_today) {
-      writeStore(K_LAST, String(d.today || todayStr()));
-      notify('✅ 今日已签到', '连续 ' + (d.streak || 0) + ' 天' + (d.month_days ? '，本月 ' + d.month_days + ' 天' : ''));
-      return;
-    }
+    if (d.enabled === false) return { ok: false, disabled: true };
+    if (d.welfare_suspended) return { ok: false, suspended: true };
+    if (d.checked_today) return { ok: true, already: true, streak: d.streak || 0, monthDays: d.month_days || 0 };
 
     var r = await attempt(token);
     if (r.ok) {
@@ -397,18 +404,84 @@
         var s2 = await http('GET', '/api/free-token/checkin', null, token);
         if (s2.json && s2.json.success && s2.json.data) d2 = s2.json.data;
       }
-      writeStore(K_LAST, String(d2.today || todayStr()));
-      notify('✅ 签到成功', '连续 ' + (d2.streak || 0) + ' 天' + (d2.month_days ? '，本月 ' + d2.month_days + ' 天' : ''));
-    } else if (r.already) {
-      writeStore(K_LAST, todayStr());
-      notify('✅ 今日已签到', '今天已经打过卡了');
-    } else if (r.auth) {
-      notify('🔑 登录已失效', '请打开 9key.cc 重新登录');
-    } else if (r.manual) {
-      notify('⚠️ 需要人工验证', '站点改用 ' + r.method + ' 验证，请打开 9key.cc 手动签到');
-    } else {
-      notify('❌ 签到失败', r.msg || '未知错误');
+      return { ok: true, streak: d2.streak || 0, monthDays: d2.month_days || 0 };
     }
+    if (r.already) return { ok: true, already: true, streak: 0, monthDays: 0, msg: r.msg };
+    if (r.auth) return { ok: false, auth: true };
+    if (r.manual) return { ok: false, manual: true, method: r.method };
+    return { ok: false, msg: r.msg || '未知错误' };
+  }
+
+  function detail(r) {
+    if (r.ok) {
+      var t = '';
+      if (r.streak || r.monthDays) t = '连续 ' + (r.streak || 0) + ' 天' + (r.monthDays ? '，本月 ' + r.monthDays + ' 天' : '');
+      return t || (r.msg || '已完成');
+    }
+    if (r.expired) return '请打开 9key.cc 重新登录（令牌约 7 天有效）';
+    if (r.auth) return '请打开 9key.cc 重新登录';
+    if (r.manual) return '站点改用 ' + r.method + ' 验证，请打开 9key.cc 手动签到';
+    if (r.net) return '网络错误：' + r.net;
+    if (r.disabled) return '站点未开启签到';
+    if (r.suspended) return '站点福利暂停中';
+    return r.msg || '未知错误';
+  }
+
+  /* ---------- 汇总推送 ---------- */
+  function report(results) {
+    var total = results.length;
+    var okList = results.filter(function (r) { return r.ok; });
+    var newList = results.filter(function (r) { return r.ok && !r.already; });
+    var failList = results.filter(function (r) { return !r.ok; });
+
+    var sub;
+    if (!failList.length) {
+      sub = (newList.length ? '✅ 签到成功' : '✅ 今日已签到') + (total > 1 ? ' · ' + total + '/' + total : '');
+    } else if (total === 1) {
+      var r0 = failList[0];
+      if (r0.expired || r0.auth) sub = '🔑 登录已失效';
+      else if (r0.manual) sub = '⚠️ 需要人工验证';
+      else if (r0.net) sub = '⚠️ 查询状态失败';
+      else if (r0.disabled || r0.suspended) sub = '⏸ 签到不可用';
+      else sub = '❌ 签到失败';
+    } else {
+      sub = (okList.length ? '⚠️ ' : '❌ ') + okList.length + '/' + total + ' 成功';
+    }
+
+    var body;
+    if (total === 1) {
+      body = detail(results[0]);
+    } else {
+      body = results.map(function (r, i) {
+        var label = r.uid ? ('账号 ' + r.uid) : ('账号 ' + (i + 1));
+        var line = r.ok ? ((r.already ? '✅ 今日已签到' : '✅ 签到成功') + (detail(r) ? ' · ' + detail(r) : '')) : ('❌ ' + detail(r));
+        return label + '\n' + line;
+      }).join('\n\n');
+    }
+
+    if (newList.length) writeStore(K_LAST, todayStr());
+    notify(sub, body);
+  }
+
+  /* ---------- 主流程 ---------- */
+  async function main() {
+    var accounts = loadAccounts();
+    if (!accounts.length) {
+      notify('❌ 未捕获登录凭证', '请用 Safari 打开 9key.cc 登录一次，插件会自动捕获登录令牌');
+      return;
+    }
+    log('开始签到 · ' + accounts.length + ' 个账号');
+    var results = [];
+    for (var i = 0; i < accounts.length; i++) {
+      var acc = accounts[i];
+      var r;
+      try { r = await signOne(acc); } catch (e) { r = { ok: false, msg: String(e) }; }
+      r.uid = acc.uid;
+      results.push(r);
+      log((acc.uid ? 'uid ' + acc.uid : 'token') + ' -> ' + (r.ok ? (r.already ? '今日已签到' : '签到成功') : ('失败：' + detail(r))));
+      if (i < accounts.length - 1) await sleep(900);
+    }
+    report(results);
   }
 
   (async function () {
