@@ -14,7 +14,7 @@ var STORE = {
 var DEFAULT_HOST = "satomi.cc";
 var DEFAULT_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 var TITLE = "暗夜东京签到";
-var TIMEOUT = 20000;
+var TIMEOUT = 10000;
 
 // ---------- 参数解析 (对象 / JSON 字符串 / 数组顺序) ----------
 function parseArg() {
@@ -110,20 +110,32 @@ function apiRequest(host, path, method, cookie, ua, data, cb) {
     opt.body = typeof data === "string" ? data : JSON.stringify(data);
   }
 
-  $httpClient[method.toLowerCase()](opt, function (err, resp, body) {
-    if (err) {
-      cb({ ok: false, error: String(err) });
-      return;
-    }
-    var status = resp && resp.status || 0;
-    var parsed = null;
-    try {
-      parsed = JSON.parse(body);
-    } catch (e) {
-      parsed = null;
-    }
-    cb({ ok: true, status: status, data: parsed, raw: body });
-  });
+  // 网络抖动 / 节点 TLS 失败（Socket closed、certificate verify failed）时退避重试
+  var TRIES = 3;
+  var DELAYS = [800, 2000];
+  function attempt(n) {
+    $httpClient[method.toLowerCase()](opt, function (err, resp, body) {
+      if (err) {
+        if (n < TRIES) {
+          var w = DELAYS[Math.min(n - 1, DELAYS.length - 1)];
+          log("- ⚠️ " + method + " " + path + " 失败(" + n + "/" + TRIES + "): " + String(err).slice(0, 90) + "，" + (w / 1000) + "s 后重试");
+          setTimeout(function () { attempt(n + 1); }, w);
+          return;
+        }
+        cb({ ok: false, error: String(err) });
+        return;
+      }
+      var status = resp && resp.status || 0;
+      var parsed = null;
+      try {
+        parsed = JSON.parse(body);
+      } catch (e) {
+        parsed = null;
+      }
+      cb({ ok: true, status: status, data: parsed, raw: body });
+    });
+  }
+  attempt(1);
 }
 
 function run() {
