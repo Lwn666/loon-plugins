@@ -1,0 +1,59 @@
+#!name=115 抽奖报名
+#!desc=115生活18周年抽奖（好运天天见 + 老乡星期五）每日自动报名：打开115自动捕获Cookie 定时调用本地求解服务完成阿里云拼图验证并推送结果
+#!author=Lwn666
+#!homepage=https://github.com/Lwn666/loon-plugins/blob/main/115-lucky/README.md
+#!icon=https://raw.githubusercontent.com/Lwn666/loon-plugins/main/icons/115-lucky.png
+#!category=Sign
+#!system=iOS,iPadOS
+#!system_version=15
+#!loon_version=3.5.1(983)
+#!tag=签到,115,抽奖
+#!type=normal
+
+# ============================================================
+# 115 生活 18 周年抽奖自动报名（好运天天见 + 老乡星期五）
+#
+# 【接口】（2027-01-02 Loon 抓包实测）
+#   API 基址  https://act.115.com/api/1.0/web/26.0/lucky_fate
+#   当期      GET  current?act_id=1|2        （act_id=1 好运天天见 / 2 老乡星期五）
+#   资格/已报 GET  user_stats?act_id=1|2
+#   报名      POST lucky_day  form: period_id, verify, captcha_channel=acc1, act_id
+#   认证      请求头 Cookie（UID/CID/SEID，由插件自动捕获）
+#   验证码    阿里云验证码 2.0 拼图滑块（iframe captchaapi.115.com/?ac=ali_captcha&
+#              client=web&scene=login&captcha_channel=acc1，SceneId gasc12s1）
+#              verify = captchaVerifyParam，需真实浏览器拖拽生成，Loon 沙箱无法完成
+#
+# 【架构】
+#   Loon 插件（本机）──捕获 Cookie──▶ 局域网求解服务（NAS:8765）
+#       ──SSH──▶ bb3 无头 Chromium 解拼图 + POST lucky_day ──▶ 返回结果 → 通知
+#   求解服务需要在局域网常驻部署（见 README）。
+#
+# 【用法】
+#   1. 在 Loon 安装本插件；在插件参数填写 SOLVER_URL 与 TOKEN（与求解服务端一致）
+#   2. 用浏览器打开一次 115.com 或活动页，捕获登录 Cookie
+#   3. 每天定时自动报名：好运天天见第 N 期 → 如已报则跳过；
+#      老乡星期五需资格（开奖前 7 天内报名好运天天见满 3 天或代言 VIP 券）
+#   4. 如需更晚/更早的时间可改 CRONEXP（cron 表达式）
+#
+# 【安全】报名按自然日幂等，重复提交只会提示已报名；
+#         登录 Cookie 只存在本机 Loon 存储并通过局域网发给自己的求解服务，
+#         脚本及仓库不包含任何 Cookie 或密钥。
+# ============================================================
+
+[Argument]
+CRONEXP=input,"15 8 * * *",tag=报名时间,desc=默认每天08:15执行 可自行更改
+CAPTURE_ENABLE=switch,true,tag=凭证自动捕获,desc=打开115网站时自动更新Cookie
+NOTICE=switch,true,tag=捕获时通知,desc=首次捕获登录态时发送通知
+SOLVER_URL=input,"http://192.168.31.2:8765",tag=求解服务地址,desc=局域网求解服务地址 形如 http://192.168.31.2:8765
+TOKEN=input,"",tag=求解服务密钥,desc=与求解服务端 token 文件一致的共享密钥 可留空
+DEBUG=switch,false,tag=调试模式,desc=输出详细日志到Loon控制台
+
+[Script]
+# 登录态捕获：访问 115 接口时从请求头 Cookie 提取登录态
+request if ${url} ~= /^https:\/\/(act|webapi|passportapi|my|life)\.115\.com\//i then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/115-lucky/115-capture.js", {${NOTICE}, ${DEBUG}}) with tag="115-登录态捕获", timeout=10, enable=${CAPTURE_ENABLE}
+
+# 定时报名（cron 表达式来自参数）
+cron ${CRONEXP} then script("https://raw.githubusercontent.com/Lwn666/loon-plugins/main/115-lucky/115-lucky.js", {${SOLVER_URL}, ${TOKEN}, ${DEBUG}}) with tag="115-抽奖报名", timeout=150, enable=true, debug=${DEBUG}
+
+[Mitm]
+hostname = act.115.com, webapi.115.com, passportapi.115.com, my.115.com, life.115.com
