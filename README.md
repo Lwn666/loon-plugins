@@ -25,6 +25,7 @@
 | [中国移动签到（自动获取CK）](https://github.com/Lwn666/loon-plugins/tree/main/cmcc-signin) | 中国移动 App 每日自动签到并领取累计签到奖励。打开中国移动 App 签到页自动捕获登录凭证 无需手填 | 签到,中国移动,工具 |
 | [⚡ Altare 每日签到](https://github.com/Lwn666/loon-plugins/tree/main/altare-signin) | 自动领取 Altare 团队每日奖励并推送结果｜支持两个账号｜需填入会话令牌 | Loon 插件 |
 | [1A2X 社区签到](https://github.com/Lwn666/loon-plugins/tree/main/1a2x-signin) | 1A2X 社区每日自动签到领香蕉。浏览一次站点自动捕获登录态 定时静默签到并推送结果 | 签到,社区,工具 |
+| [115 抽奖报名](https://github.com/Lwn666/loon-plugins/tree/main/115-lucky) | 115生活18周年抽奖（好运天天见 + 老乡星期五）每日自动报名：打开115自动捕获Cookie，定时调用本地求解服务完成阿里云拼图验证并推送结果 | 签到,115,抽奖 |
 
 ## 目录结构
 
