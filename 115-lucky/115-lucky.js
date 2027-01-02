@@ -28,6 +28,10 @@ function arg(name) {
   return '';
 }
 
+function log(msg) {
+  console.log('[115] ' + msg);
+}
+
 (function () {
   const debug = flag(arg('DEBUG'));
   const cookie = $persistentStore.read(K_COOKIE) || '';
@@ -46,9 +50,11 @@ function arg(name) {
   const token = arg('TOKEN') || $persistentStore.read(K_TOKEN) || '';
   const authHeaders = token ? {'X-Auth': token} : {};
   const postHeaders = Object.assign({'Content-Type': 'application/json'}, authHeaders);
+  log('开始：求解服务 ' + solver + '，Cookie 捕获于 ' + (capturedAt ? new Date(capturedAt).toLocaleString() : '未知'));
 
   function fail(msg) {
     const sub = capturedAt ? ('Cookie 捕获于 ' + new Date(capturedAt).toLocaleString()) : '';
+    log('失败：' + msg);
     $notification.post('115 抽奖报名 ⚠️', msg, sub);
     $done({});
   }
@@ -56,6 +62,12 @@ function arg(name) {
   function finish(result) {
     const ok = !!(result && result.ok);
     const summary = (result && result.summary) || '未知结果';
+    log('结果 ok=' + ok + ' | ' + summary);
+    const items = (result && result.items) || [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it && it.act) log('  act=' + it.act + ' period=' + (it.period_id || '-') + ' ' + (it.action || it.reason || ''));
+    }
     $persistentStore.write(JSON.stringify({t: Date.now(), ok: ok, summary: summary}), K_LAST);
     $notification.post(ok ? '115 抽奖报名' : '115 抽奖报名 ⚠️', summary, '');
     $done({});
@@ -88,6 +100,7 @@ function arg(name) {
           return;
         }
         if (j.status === 'running') {
+          if (debug) log('轮询中…剩余 ' + left);
           poll(id, left - 1);
           return;
         }
@@ -125,7 +138,7 @@ function arg(name) {
       fail('求解服务返回异常: ' + String(body || '').slice(0, 100));
       return;
     }
-    if (debug) console.log('[115] job ' + j.id);
+    log('求解任务已提交 job=' + j.id + ' 开始轮询');
     poll(j.id, 56);
   });
 })();
